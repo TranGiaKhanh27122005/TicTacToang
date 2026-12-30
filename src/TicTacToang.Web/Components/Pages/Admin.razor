@@ -3,6 +3,8 @@
 @inject PlayerService Players
 @inject MatchService Matches
 @inject AdminDashboardService Dashboard
+@inject MembershipRevenueService Revenue
+@inject FairPlayScannerService FairPlayScanner
 @inject NavigationManager Navigation
 
 @if (!Session.IsAdmin)
@@ -27,6 +29,72 @@ else
         <article><span>Total Matches</span><strong>@_stats.TotalMatches</strong></article>
         <article><span>Open Rooms</span><strong>@_stats.OpenRooms</strong></article>
         <article><span>Moves Played</span><strong>@_stats.MovesPlayed</strong></article>
+        <article><span>Net Membership Revenue</span><strong>@(_revenue?.NetRevenue.ToString("C") ?? "-")</strong></article>
+    </section>
+
+    <section class="admin-management-insights">
+        <section class="table-panel admin-revenue-panel">
+            <header class="admin-panel-header">
+                <div>
+                    <p class="eyebrow">MEMBERSHIP FINANCE</p>
+                    <h2>Revenue Forecast</h2>
+                    <p>Transactions are stored separately from premium access.</p>
+                </div>
+                <button type="button" class="primary" disabled="@_managementInsightsLoading" @onclick="RefreshManagementInsightsAsync">@(_managementInsightsLoading ? "Analyzing..." : "Refresh AI forecast")</button>
+            </header>
+            @if (_revenue is not null)
+            {
+                <div class="admin-revenue-kpis">
+                    <p><span>Gross revenue</span><strong>@_revenue.GrossRevenue.ToString("C")</strong></p>
+                    <p><span>Refunds</span><strong>@_revenue.Refunds.ToString("C")</strong></p>
+                    <p><span>Forecast next month</span><strong>@_revenue.PredictedNextMonthRevenue.ToString("C")</strong></p>
+                    <p><span>MoM change</span><strong>@_revenue.MonthOverMonthPercent%</strong></p>
+                </div>
+                <div class="admin-revenue-months">
+                    @foreach (var point in _revenue.MonthlyRevenue)
+                    {
+                        <p><span>@point.Month</span><strong>@point.NetRevenue.ToString("C")</strong><small>@point.PayingMembers member(s)</small></p>
+                    }
+                </div>
+                <article class="admin-ai-narrative">
+                    <strong>@_revenue.Narrative.Title</strong>
+                    <p>@_revenue.Narrative.Summary</p>
+                    <small>@_revenue.Narrative.Recommendation</small>
+                    <em>@_revenue.Provider</em>
+                </article>
+            }
+        </section>
+
+        <section class="table-panel admin-fair-play-panel">
+            <header class="admin-panel-header">
+                <div>
+                    <p class="eyebrow">HUMAN REVIEW ONLY</p>
+                    <h2>Fair Play Flags</h2>
+                    <p>Signals use win rate and average move time. No automatic sanctions.</p>
+                </div>
+            </header>
+            <div class="admin-fair-play-list">
+                @if (_fairPlayFlags.Count == 0)
+                {
+                    <p class="admin-empty-note">No player currently meets the review threshold.</p>
+                }
+                else
+                {
+                    @foreach (var flag in _fairPlayFlags)
+                    {
+                        <article>
+                            <span class="admin-risk-score">Risk @flag.RiskScore</span>
+                            <span>
+                                <strong>@flag.PlayerName</strong>
+                                <small>@flag.Wins/@flag.CompletedMatches wins | @flag.WinRate% win rate | @flag.AverageSecondsPerMove sec/move</small>
+                            </span>
+                            <p>@flag.Narrative.Summary</p>
+                            <small class="admin-review-status">@flag.ReviewStatus - @flag.Narrative.Recommendation</small>
+                        </article>
+                    }
+                }
+            </div>
+        </section>
     </section>
 
     <section class="admin-insight-grid">
@@ -122,6 +190,8 @@ else
                         <option value="all">All roles</option>
                         <option value="Admin">Admin</option>
                         <option value="Moderator">Moderator</option>
+                        <option value="Manager">Manager</option>
+                        <option value="Analyst">Analyst</option>
                         <option value="Player">Player</option>
                     </select>
                 </label>
@@ -201,6 +271,9 @@ else
     private AdminDashboardStats _stats = new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     private IReadOnlyList<SuspiciousMatchReport> _suspiciousMatches = [];
     private AiAnalyticsSummary _aiAnalytics = new(0, 0, 0, 0, 0, []);
+    private MembershipRevenueSummary? _revenue;
+    private IReadOnlyList<FairPlayFlag> _fairPlayFlags = [];
+    private bool _managementInsightsLoading;
     private string _search = "";
     private string _role = "all";
     private string _status = "all";
@@ -219,25 +292,24 @@ else
         .Take(PageSize)
         .ToList();
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
-        if (!Session.IsAuthenticated)
-        {
-            Navigation.NavigateTo("/login");
-            return;
-        }
+        if (!EnsureAdminSession()) return;
 
         RefreshStats();
+        await RefreshManagementInsightsAsync();
     }
 
     private async Task ToggleStatus(PlayerView player)
     {
+        if (!EnsureAdminSession()) return;
         await Players.SetAccountStatusAsync(player.Id, player.IsActive ? AccountStatus.Inactive : AccountStatus.Active);
         RefreshStats();
     }
 
     private async Task Abort(string id)
     {
+        if (!EnsureAdminSession()) return;
         await Matches.AbortAsync(id);
         RefreshStats();
     }
@@ -253,12 +325,54 @@ else
 
     private void RefreshStats()
     {
+        if (!EnsureAdminSession()) return;
         _stats = Dashboard.GetStats();
         _suspiciousMatches = Dashboard.GetSuspiciousMatches();
         _aiAnalytics = Dashboard.GetAiAnalytics();
     }
+    private async Task RefreshManagementInsightsAsync()
+    {
+        if (!EnsureAdminSession()) return;
+        try
+        {
+            _managementInsightsLoading = true;
+            _revenue = await Revenue.GetSummaryAsync();
+            _fairPlayFlags = await FairPlayScanner.ScanAsync();
+        }
+        finally { _managementInsightsLoading = false; }
+    }
     private void PreviousPage() => _page = Math.Max(1, CurrentPage - 1);
     private void NextPage() => _page = Math.Min(TotalPages, CurrentPage + 1);
+
+    private bool EnsureAdminSession()
+    {
+        if (Session.Player is null)
+        {
+            Navigation.NavigateTo("/login");
+            return false;
+        }
+
+        try
+        {
+            var current = Players.Get(Session.Player.Id);
+            if (!current.IsActive || !current.Role.Equals("admin", StringComparison.OrdinalIgnoreCase) ||
+                current.SessionVersion != Session.SessionVersion)
+            {
+                Session.SignOut();
+                Navigation.NavigateTo("/login");
+                return false;
+            }
+
+            Session.Refresh(current);
+            return true;
+        }
+        catch
+        {
+            Session.SignOut();
+            Navigation.NavigateTo("/login");
+            return false;
+        }
+    }
 
     private static string AvatarPath(string avatar) =>
         string.IsNullOrWhiteSpace(avatar) ? "/Mambo.png" : avatar.StartsWith('/') ? avatar : $"/{avatar}";

@@ -10,7 +10,7 @@ public sealed class MatchService(IApplicationStore store, PlayerService players,
     public IReadOnlyList<Match> List() => store.Matches.OrderByDescending(match => match.StartedAt).ToList();
     public IReadOnlyList<Match> History(Guid playerId) => store.Matches
         .Where(match => match.Players.Any(player => player.PlayerId == playerId)
-            && match.Status is MatchStatus.Completed or MatchStatus.Abandoned)
+            && (match.Status is MatchStatus.Completed or MatchStatus.Abandoned))
         .OrderByDescending(match => match.StartedAt).ToList();
     public Match Get(string id) => store.Matches.FirstOrDefault(match => match.Id == id)
         ?? throw new DomainException("Match not found.");
@@ -43,6 +43,7 @@ public sealed class MatchService(IApplicationStore store, PlayerService players,
 
     public async Task<Match> PlayAsync(string id, PlayMoveRequest request)
     {
+        if (request.PlayerId.HasValue) players.Find(request.PlayerId.Value).RequireActive();
         var match = Get(id);
         match.Play(request.PlayerId, request.Row, request.Column, request.TimeTakenSeconds);
         if (match.Status == MatchStatus.Active)
@@ -61,14 +62,16 @@ public sealed class MatchService(IApplicationStore store, PlayerService players,
 
     public async Task<Match> ResignAsync(string id, Guid playerId)
     {
+        players.Find(playerId).RequireActive();
         var match = Get(id);
         match.Resign(playerId);
         await store.SaveAsync();
         return match;
     }
 
-    public async Task<Match> AbortAsync(string id)
+    public async Task<Match> AbortAsync(string id, Guid? requestedBy = null)
     {
+        if (requestedBy.HasValue) players.Find(requestedBy.Value).RequireActive();
         var match = Get(id);
         match.Abort();
         await store.SaveAsync();

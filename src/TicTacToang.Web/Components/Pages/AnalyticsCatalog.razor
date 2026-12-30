@@ -1,0 +1,88 @@
+@page "/analytics-catalog"
+@inject UserSession Session
+@inject KpiDictionaryService Dictionary
+@inject NavigationManager Navigation
+
+<style>
+    .analytics-catalog-page{width:min(1320px,calc(100% - 2rem));min-height:calc(100vh - 3.6rem);margin:0 auto;padding:1.2rem 0 3rem}
+    .analytics-catalog-back{margin-bottom:2.2rem}
+    .analytics-catalog-header{display:grid;gap:.8rem;margin-bottom:1.8rem}
+    .analytics-catalog-eyebrow{margin:0;color:#8fe7ff;font-size:.78rem;font-weight:800;letter-spacing:.14em}
+    .analytics-catalog-header h1{margin:0;color:#fff;font-size:clamp(2.4rem,5vw,4.3rem);line-height:1.05}
+    .analytics-catalog-header p{max-width:780px;margin:0;color:#9ba9ca;font-size:1rem;line-height:1.6}
+    .analytics-catalog-context{display:flex;flex-wrap:wrap;gap:.7rem;margin-top:.35rem}
+    .analytics-catalog-context span{border:1px solid rgba(118,143,227,.35);border-radius:999px;padding:.38rem .75rem;color:#cbd5f5;background:rgba(13,20,48,.6);font-size:.84rem}
+    .analytics-catalog-policy{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;margin-bottom:1.25rem}
+    .analytics-catalog-policy section,.analytics-catalog-item{border:1px solid rgba(120,145,229,.22);border-radius:12px;background:linear-gradient(145deg,rgba(25,34,75,.86),rgba(9,15,37,.94));box-shadow:0 15px 32px rgba(0,0,0,.16)}
+    .analytics-catalog-policy section{padding:1.05rem 1.15rem}
+    .analytics-catalog-policy h2,.analytics-catalog-item h2{margin:0;color:#fff;font-size:1.1rem}
+    .analytics-catalog-policy p{margin:.55rem 0 0;color:#9caad0;font-size:.91rem;line-height:1.5}
+    .analytics-catalog-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+    .analytics-catalog-item{padding:1.2rem}
+    .analytics-catalog-item-head{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem}
+    .analytics-catalog-scope{flex:0 0 auto;border-radius:999px;padding:.3rem .65rem;background:rgba(92,106,235,.3);color:#d9ddff;font-size:.78rem;font-weight:800}
+    .analytics-catalog-item p{margin:.65rem 0 1rem;color:#aab5d1;line-height:1.5}
+    .analytics-catalog-details{display:grid;gap:.55rem;margin:0}
+    .analytics-catalog-details div{display:grid;grid-template-columns:130px minmax(0,1fr);gap:.65rem;font-size:.86rem;line-height:1.45}
+    .analytics-catalog-details dt{color:#7484b0;font-weight:800}.analytics-catalog-details dd{margin:0;color:#dce3f7}
+    .analytics-catalog-examples{margin-top:1rem;padding-top:.85rem;border-top:1px solid rgba(160,177,235,.13)}
+    .analytics-catalog-examples strong{color:#84dcf7;font-size:.82rem;letter-spacing:.06em;text-transform:uppercase}.analytics-catalog-examples ul{margin:.5rem 0 0;padding-left:1.1rem;color:#b9c3dd;font-size:.87rem;line-height:1.5}
+    @@media(max-width:820px){.analytics-catalog-policy,.analytics-catalog-grid{grid-template-columns:1fr}.analytics-catalog-details div{grid-template-columns:100px minmax(0,1fr)}}
+</style>
+
+@if (_ready && Session.Player is not null)
+{
+    <main class="analytics-catalog-page">
+        <a class="return-button analytics-catalog-back" href="/main-menu">Back to Menu</a>
+        <header class="analytics-catalog-header">
+            <p class="analytics-catalog-eyebrow">ANALYTICS GOVERNANCE</p>
+            <h1>KPI Dictionary</h1>
+            <p>Chỉ số, công thức và câu hỏi được duyệt cho tài khoản hiện tại. Phạm vi quyền được kiểm tra lại ở server trước khi truy vấn dữ liệu.</p>
+            <div class="analytics-catalog-context">
+                <span>Role: @Session.Player.Role</span>
+                <span>Tenant: @Session.Player.TenantName</span>
+                <span>@_kpis.Count KPI available</span>
+            </div>
+        </header>
+
+        <section class="analytics-catalog-policy" aria-label="Analytics access policy">
+            <section><h2>Own</h2><p>Personal match data only. Available to every signed-in player.</p></section>
+            <section><h2>Tenant</h2><p>Business data is isolated to the user's assigned Arena.</p></section>
+            <section><h2>Global</h2><p>Cross-tenant analysis is available only to an administrator.</p></section>
+        </section>
+
+        <section class="analytics-catalog-grid" aria-label="Available KPIs">
+            @foreach (var kpi in _kpis)
+            {
+                <article class="analytics-catalog-item">
+                    <div class="analytics-catalog-item-head"><h2>@kpi.Name</h2><span class="analytics-catalog-scope">@kpi.AvailableScope scope</span></div>
+                    <p>@kpi.Description</p>
+                    <dl class="analytics-catalog-details">
+                        <div><dt>Formula</dt><dd>@kpi.Formula</dd></div>
+                        <div><dt>Unit</dt><dd>@kpi.Unit</dd></div>
+                        <div><dt>Sources</dt><dd>@kpi.DataSources</dd></div>
+                        <div><dt>Eligible roles</dt><dd>@string.Join(", ", kpi.AllowedRoles)</dd></div>
+                    </dl>
+                    <div class="analytics-catalog-examples"><strong>Approved question</strong><ul>@foreach (var example in kpi.ExampleQuestions){<li>@example</li>}</ul></div>
+                </article>
+            }
+        </section>
+    </main>
+}
+
+@code {
+    private IReadOnlyList<KpiCatalogItem> _kpis = [];
+    private bool _ready;
+
+    protected override void OnInitialized()
+    {
+        if (!Session.IsAuthenticated || Session.Player is null)
+        {
+            Navigation.NavigateTo("/login");
+            return;
+        }
+
+        _kpis = Dictionary.GetAvailable(Session.Player);
+        _ready = true;
+    }
+}

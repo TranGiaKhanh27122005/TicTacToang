@@ -1,0 +1,206 @@
+# Báo cáo tích hợp AI và thiết kế hệ thống TicTacToang
+
+## 1. Tổng quan đề tài
+
+TicTacToang là ứng dụng web chơi cờ năm quân liên tiếp, kết hợp các chức năng quản lý người chơi, phòng chơi, lịch sử trận, membership và phân tích vận hành. Dự án mở rộng bài toán board game thành một hệ thống có dữ liệu kinh doanh và hỗ trợ người vận hành ra quyết định.
+
+Mục tiêu tích hợp AI là hỗ trợ phân tích nước đi, giải thích các chỉ số vận hành và chuyển câu hỏi ngôn ngữ tự nhiên thành kế hoạch phân tích có cấu trúc. Hệ thống được thiết kế để **quyền truy cập, phép tính và hành động quan trọng vẫn do mã phía server quyết định**, không giao trực tiếp cho mô hình ngôn ngữ.
+
+> Báo cáo mô tả phiên bản mã nguồn trong `TicTacToang.NET-Staging`. Dữ liệu seed và cấu hình LLM có thể khác nhau giữa local và môi trường triển khai.
+
+## 2. Kiến trúc tổng quan
+
+Hệ thống sử dụng ASP.NET Core, Blazor và các lớp được phân chia theo hướng Clean Architecture:
+
+| Lớp | Trách nhiệm chính |
+|---|---|
+| Web / API | Giao diện Blazor, endpoint HTTP, nhận yêu cầu và hiển thị kết quả. |
+| Application | Điều phối use case, kiểm tra quyền/ngữ cảnh, gọi thuật toán, cache, giao diện trừu tượng cho AI và lưu trữ. |
+| Domain | Các khái niệm và quy tắc nghiệp vụ như người chơi, trận đấu, phòng và membership. |
+| Infrastructure | EF Core, SQLite/PostgreSQL, kết nối Ollama/OpenAI và hiện thực các abstraction. |
+
+Các `IAnalyticsPlanInterpreter`, `IAnalyticsPlanReviewer`, `IMoveAnalysisNarrator` và `IManagementInsightNarrator` là abstraction giữa application và nhà cung cấp mô hình. Điều này giúp thay thế provider mà không đặt lời gọi HTTP trực tiếp vào quy tắc trò chơi.
+
+Đây là **kiến trúc phân lớp theo hướng Clean Architecture**, không nên khẳng định toàn bộ hệ thống đã là DDD đầy đủ, CQRS hoàn chỉnh hay microservices. Các use case vẫn dùng chung `IApplicationStore`; cần đánh giá thêm trước khi mô tả là hệ thống phân tán.
+
+## 3. Các thành phần AI và phân tích
+
+### 3.1. Bot chơi cờ
+
+**Mục tiêu:** tạo đối thủ máy để người chơi có thể thử chiến thuật mà không cần người chơi khác.
+
+**Cách vận hành:**
+
+1. Server dựng lại bàn cờ từ lịch sử nước đi.
+2. Bot dễ chọn ngẫu nhiên, ưu tiên các ô gần nước đi trước của đối thủ khi có thể.
+3. Bot khó trong trận hai người dùng **Minimax với cắt tỉa Alpha-Beta**, kết hợp hàm đánh giá và giới hạn danh sách nước đi ứng viên.
+4. Kết quả được chuyển về game flow để thực hiện nước đi theo luật server.
+
+Bot khó hiện tìm kiếm với độ sâu 2 và tối đa 10 ứng viên ở mỗi bước. Với nhiều hơn một đối thủ, code chuyển sang lựa chọn heuristic thay vì Minimax hai người. Đây là **AI tìm kiếm theo luật**, không phải LLM hoặc mô hình tự học; không bảo đảm tìm được nước đi tối ưu toàn cục.
+
+**Mã liên quan:** `src/TicTacToang.Application/Services/GomokuAi.cs`.
+
+### 3.2. Phân tích nước đi
+
+**Mục tiêu:** gợi ý nước đi và giải thích ngắn cho người chơi trong một trận đang diễn ra.
+
+**Luồng xử lý:**
+
+1. Kiểm tra tài khoản đang hoạt động, người yêu cầu là người tham gia và trận đang active; kiểm tra lượt theo điều kiện trong `MoveAnalysisService`.
+2. Dựng bàn cờ và đánh giá các ô trống theo heuristic tấn công và phòng thủ, xét đường liên tiếp và đầu thoáng.
+3. Ưu tiên nước thắng ngay, sau đó chặn đối thủ thắng ngay, rồi xét điểm và khoảng cách đến tâm.
+4. Chọn tối đa ba ứng viên; gửi bằng chứng đã tính cho narrator nếu provider được cấu hình.
+5. Nếu OpenAI không sẵn sàng, trả phần giải thích xác định sẵn. Kết quả chỉ là đề xuất, không tự đánh cờ.
+6. Ghi audit phân tích gồm trận, người yêu cầu, số nước, board hash, provider và nước khuyến nghị.
+
+Việc **chọn nước đi do heuristic C# thực hiện**; LLM tùy chọn chỉ diễn giải bằng chứng. Kết quả có thể sai hoặc bỏ sót chiến thuật dài, vì vậy không nên giới thiệu là lời giải tối ưu.
+
+**Mã liên quan:** `MoveAnalysisService.cs`, `OpenAiMoveNarrator.cs`, `AiAnalysisAudits`.
+
+### 3.3. Dự báo doanh thu membership
+
+**Mục tiêu:** giúp người vận hành theo dõi thanh toán, hoàn tiền và có một ước lượng doanh thu tháng tới.
+
+**Luồng xử lý:**
+
+1. Thu thập giao dịch membership có trạng thái được chấp nhận trong sáu tháng gần nhất.
+2. Tổng hợp từng tháng: thanh toán, hoàn tiền, doanh thu thuần và số người thanh toán phân biệt.
+3. Tính dự báo bằng trung bình có trọng số của tối đa ba tháng gần nhất cộng `0,35 × xu hướng trung bình`; kết quả được chặn không âm.
+4. Chuyển số liệu và dự báo cho OpenAI narrator nếu cấu hình hợp lệ; nếu không có, dùng phần tóm tắt định sẵn.
+5. Hiển thị kết quả để người quản lý tham khảo.
+
+**Giới hạn:** đây là dự báo heuristic, không phải mô hình machine learning được huấn luyện hoặc dự báo tài chính có bảo đảm. Chưa có đánh giá sai số ngoài mẫu; các biến như mùa vụ, churn, chi phí và chiến dịch chưa được mô hình hóa đầy đủ. Nếu nguồn giao dịch là seed/mock, forecast cũng dựa trên dữ liệu demo, không phải doanh thu thực.
+
+**Mã liên quan:** `MembershipRevenueService.cs`, `OpenAiManagementNarrator.cs`.
+
+### 3.4. Phát hiện tín hiệu fair-play
+
+**Mục tiêu:** hỗ trợ người vận hành ưu tiên xem lại tài khoản có chỉ số bất thường, không tự động kết luận gian lận.
+
+**Luồng xử lý:**
+
+1. Chọn trận đã hoàn thành, không có người chơi AI.
+2. Tổng hợp theo người chơi: số trận, số thắng, tỷ lệ thắng và thời gian trung bình mỗi nước.
+3. Chỉ xét người chơi có ít nhất ba trận; áp dụng rule và điểm rủi ro.
+4. Nếu có tín hiệu, tạo `FairPlayFlag` với lý do và trạng thái cần xem xét.
+5. Narrator có thể giải thích cờ; nếu không có LLM, dùng thông báo xác định sẵn.
+6. Người vận hành xem thêm replay và ngữ cảnh trước khi ra quyết định. Scanner **không tự ban** tài khoản.
+
+Ví dụ rule hiện tại: tỷ lệ thắng từ 80% và thời gian trung bình không quá 5 giây tạo 75 điểm; từ 70% và không quá 8 giây tạo 50 điểm; hoặc tỷ lệ thắng từ 90% tạo 35 điểm khi không thỏa hai rule trước.
+
+**Giới hạn:** ngưỡng trên là rule demo, chưa được hiệu chuẩn bằng dữ liệu gán nhãn, có thể tạo false positive/false negative. Thời gian nước đi thiếu hoặc không chính xác có thể làm sai kết quả. Đây không phải bộ phát hiện gian lận ML đã được xác thực.
+
+**Mã liên quan:** `FairPlayScannerService.cs`, `OpenAiManagementNarrator.cs`.
+
+### 3.5. Analytics Copilot
+
+**Mục tiêu:** cho phép người có quyền hỏi bằng tiếng Việt hoặc tiếng Anh về doanh thu membership mà không tự viết SQL.
+
+**KPI chat đang thực thi:** `gross_revenue`, `refund_amount`, `net_revenue`, trong cửa sổ năm tháng gần nhất. Không nên trình bày rằng chatbot đã trả lời tự do tất cả KPI trong dictionary, site activity hoặc mọi khoảng thời gian. Bộ lọc tháng trên dashboard là chức năng riêng.
+
+**Luồng chính:**
+
+```text
+Câu hỏi từ người dùng
+  → kiểm tra session hiện tại và role có KPI phù hợp
+  → guard nội dung và phạm vi tenant
+  → rate limit câu hỏi
+  → tra cache theo role, scope và câu hỏi
+  → AI Planner hoặc deterministic parser tạo structured plan
+  → rule-based policy xét có cần AI Reviewer không
+  → Reviewer tùy điều kiện: đồng ý hoặc yêu cầu làm rõ
+  → server kiểm tra KPI và scope theo dictionary
+  → service tổng hợp dữ liệu qua mẫu truy vấn C# cố định
+  → trả câu trả lời, dữ liệu dashboard và loại chart
+  → lưu cache và cố gắng ghi audit
+```
+
+**Structured plan** gồm intent, KPI, scope, time range, group by, chart và trạng thái cần làm rõ. LLM không có tool hoặc kết nối DB trong thiết kế prompt; server không thực thi SQL do LLM tạo. Các control an toàn quan trọng vẫn phải được xác thực bằng code và test, không dựa hoàn toàn vào prompt.
+
+Nếu Admin hỏi mà không rõ phạm vi, Copilot có thể hỏi lại phạm vi tenant hay global. Với Analyst/Manager, quyền truy cập được giới hạn theo tenant; Global yêu cầu role được phép theo KPI dictionary.
+
+**Lưu ý thực tế:** `AnalyticsConversationService` hiện gắn nhãn provider `OpenAI structured plan` cho mọi plan được interpreter trả về, kể cả khi đang dùng Ollama; nhãn này chưa đủ tin cậy để chứng minh provider thực tế. Audit ghi tốt nhất có thể: lỗi ghi bị bắt và không chặn câu trả lời, vì vậy không bảo đảm mọi request đều có audit. Plan và nội dung giải thích có thể chứa văn bản do LLM tạo; cần cân nhắc lọc và thời hạn lưu trước production.
+
+**Mã liên quan:** `AnalyticsConversationService.cs`, `AnalyticsCopilotQuestionGuard.cs`, `KpiDictionaryService.cs`, `AnalyticsCopilotService.cs`.
+
+### 3.6. Reviewer AI có điều kiện
+
+Reviewer là một bước kiểm tra bổ sung, không phải nhiều AI tranh luận liên tục.
+
+1. Rule C# kiểm tra plan/câu hỏi có dấu hiệu cần review, ví dụ scope Global, yêu cầu so sánh, forecast/trend hoặc shape plan không thuộc danh sách mong đợi.
+2. Nếu không cần review, không có lần gọi reviewer thứ hai.
+3. Nếu cần review, provider Ollama hoặc OpenAI nhận câu hỏi và plan, trả `approved` cùng lý do.
+4. Reviewer từ chối thì hệ thống yêu cầu làm rõ thay vì chạy dashboard ngay.
+5. Nếu reviewer không khả dụng, hệ thống tiếp tục qua các kiểm tra server hiện có. Reviewer không được cấp quyền truy vấn hoặc thay đổi dữ liệu.
+
+Đây là **workflow planner–reviewer có điều kiện**, chưa chứng minh reviewer độc lập thực sự về mô hình: hai bước có thể dùng cùng provider và cùng model. Cần evaluation để biết nó có cải thiện độ chính xác hay không. Mỗi lần gọi reviewer qua API phát sinh thêm token; với Ollama local, chi phí thể hiện ở tài nguyên máy và độ trễ. Không có số đo thực nghiệm để khẳng định tỷ lệ tiết kiệm cụ thể.
+
+**Mã liên quan:** `AnalyticsPlanReviewPolicy.cs`, `OllamaAnalyticsPlanReviewer.cs`, `OpenAiAnalyticsPlanReviewer.cs`.
+
+## 4. Model và provider
+
+| Chức năng | Hiện thực đang có | Khi không khả dụng |
+|---|---|---|
+| Copilot planner và reviewer | Ollama với `qwen3:4b` theo cấu hình development hoặc OpenAI với model được cấu hình, mặc định `gpt-4o-mini`. | Planner dùng deterministic parser; reviewer bỏ qua và tiếp tục server validation. |
+| Giải thích nước đi | OpenAI narrator tùy cấu hình. | Giải thích heuristic định sẵn. |
+| Giải thích revenue/fair-play | OpenAI narrator tùy cấu hình. | Giải thích rule-based định sẵn. |
+| Bot cờ | Minimax/heuristic C#, không gọi LLM. | Không phụ thuộc provider LLM. |
+
+Ollama local không tính phí token API nhưng cần tài nguyên và mô hình phải được cài/chạy. OpenAI API có thể phát sinh chi phí riêng, không mặc định được bao gồm trong thuê bao ChatGPT. Cần kiểm tra cấu hình và bảng giá nhà cung cấp tại thời điểm triển khai; không đưa API key vào repository hoặc báo cáo.
+
+## 5. Quản lý dữ liệu, dashboard và vận hành
+
+### 5.1. Tenant, role và KPI dictionary
+
+- Tài khoản có tenant/Arena; các role như Analyst, Manager và Admin có phạm vi xem khác nhau.
+- `KpiDictionaryService` định nghĩa KPI và scope tối đa theo role. `AnalyticsCopilotService` kiểm tra lại actor hiện tại, session version, role và tenant trước khi lấy dashboard.
+- Bộ guard kiểm tra câu hỏi trước lời gọi planner, trong đó có những mẫu yêu cầu thay đổi dữ liệu, truy vấn quá rộng, prompt injection và tenant không được phép. Bộ lọc từ khóa chỉ là một lớp phòng vệ, không bảo đảm nhận diện mọi cách diễn đạt.
+
+### 5.2. Revenue dashboard và cache
+
+Dashboard mặc định hiển thị năm tháng gần nhất. Người dùng có thể lọc từ tháng đến tháng trong phạm vi 12 tháng gần nhất; server từ chối khoảng không hợp lệ hoặc tháng tương lai. Biểu đồ theo thứ tự thời gian; bảng ledger có thể sort doanh thu thuần tăng/giảm. Dashboard bị giới hạn refresh và có cache ngắn hạn, phân biệt phạm vi dữ liệu.
+
+Cache câu hỏi Copilot sử dụng database và memory, với khóa có role, scope và nội dung đã chuẩn hóa. Cache không thay thế phân quyền; các guard vẫn chạy trước tra cache trong luồng câu hỏi. Cần kiểm thử các thay đổi role, tenant và nguồn dữ liệu khi triển khai thực tế.
+
+### 5.3. Site Activeness
+
+Trang analytics có bảng và biểu đồ visits/unique visitors theo ngày, giới hạn scope theo quyền. Dữ liệu site activity hiện được sinh tổng hợp cho mục đích demo; **không phải số người truy cập thật**. Muốn dùng production cần thu thập event, định nghĩa unique visitor, bảo vệ quyền riêng tư và kiểm thử cách cộng theo ngày/tháng.
+
+### 5.4. Audit
+
+- `AiAnalysisAudits`: lịch sử yêu cầu phân tích nước đi.
+- `AnalyticsQueryAudits`: thông tin phục vụ theo dõi Copilot như actor, tenant, role, hash câu hỏi, plan, provider được báo cáo, outcome, cache hit, thời gian và số dòng.
+
+Audit Copilot không lưu nguyên văn câu hỏi dưới dạng trường question, nhưng SHA-256 không có khóa không bảo đảm ẩn danh đối với câu hỏi dễ đoán; plan/lý do có thể chứa nội dung mô hình tạo. Ngoài ra hiện chưa có số token, giá tiền, model chính xác và cơ chế bảo đảm ghi audit khi database lỗi. Nên bổ sung retention, phân quyền xem, cảnh báo lỗi audit và metrics nếu triển khai thật.
+
+## 6. Khác biệt so với website board game thông thường
+
+Đây là so sánh **định tính với một website board game cơ bản chỉ có tạo phòng, chơi và lịch sử**, không phải kết quả khảo sát toàn thị trường hay khẳng định các tính năng này chưa từng có ở sản phẩm khác.
+
+| Khía cạnh | Board game cơ bản | Điểm nhấn của TicTacToang |
+|---|---|---|
+| Vai trò hệ thống | Tập trung trải nghiệm trận đấu. | Kết hợp gameplay với bài toán quản lý người dùng, membership và vận hành. |
+| Phân tích nước đi | Có thể chỉ có bot hoặc không giải thích. | Tách heuristic đề xuất nước đi và LLM tùy chọn để diễn giải bằng chứng. |
+| Dữ liệu kinh doanh | Không nhất thiết có dữ liệu membership. | Có giao dịch membership, doanh thu/hoàn tiền, dashboard và dự báo heuristic. |
+| Truy cập dữ liệu | Một nhóm người dùng hoặc một hệ thống chung. | Có tenant Arena, role và KPI dictionary để giới hạn phạm vi phân tích. |
+| Giao diện phân tích | Bảng thống kê cố định. | Kết hợp dashboard, lọc tháng, bảng sort, chart và câu hỏi ngôn ngữ tự nhiên trong phạm vi được hỗ trợ. |
+| An toàn AI | Không phải hệ thống nào cũng tích hợp AI. | Planner có cấu trúc, guard, reviewer có điều kiện, template phía server, cache và audit best-effort. |
+| Fair-play | Có thể chỉ dựa vào báo cáo thủ công. | Rule-based scanner gắn cờ để con người xem lại; không tự ban. |
+
+Giá trị nổi bật là **sự kết hợp** các yếu tố trên thành một luồng nghiệp vụ thống nhất. Không nên nói dự án độc quyền các ý tưởng như multi-tenant, bot Minimax hay anti-cheat.
+
+## 7. Điểm cần hoàn thiện trước production hoặc đánh giá nghiêm ngặt
+
+1. Xây dựng bộ câu hỏi đánh giá có ground truth, role/tenant, expected KPI/scope và trường hợp tấn công; so sánh planner có/không reviewer về độ chính xác, latency và chi phí.
+2. Bổ sung quan sát thực tế: provider/model chính xác, số token nếu provider trả về, lỗi gọi model, cache hit và thời gian; tránh suy diễn từ nhãn provider hiện tại.
+3. Bảo đảm audit đáng tin cậy hơn: log lỗi ghi, chính sách retention và quyền xem; cân nhắc cơ chế ghi bền vững, không khẳng định audit là bất biến hoặc đầy đủ.
+4. Kiểm thử tenant isolation và security end-to-end, kể cả cache, prompt injection, đầu ra LLM không hợp lệ và trường hợp reviewer không khả dụng.
+5. Thay dữ liệu demo bằng dữ liệu thật được thu thập hợp lệ; đánh giá sai số dự báo và hiệu chuẩn fair-play bằng dữ liệu có nhãn trước khi dùng vận hành.
+6. Xác minh schema migration, backup, quyền DB tối thiểu, vận hành PostgreSQL, quản lý secrets và triển khai; không xem demo local là bằng chứng production-ready.
+7. Tách bạch và hoàn thiện các kịch bản payment sandbox/webhook với idempotency, đối soát và bảo mật trước khi nhận tiền thật.
+
+## 8. Kết luận
+
+TicTacToang sử dụng nhiều phương pháp bổ trợ nhau: Minimax và heuristic cho trò chơi, phép tính xác định cho phân tích nghiệp vụ, rule-based detection cho fair-play và LLM có kiểm soát cho lập kế hoạch/diễn giải. Thiết kế ưu tiên việc server giữ quyền quyết định, còn người vận hành giữ quyết định cuối đối với cờ nghi ngờ.
+
+Điểm mạnh khi bảo vệ là giải thích rõ **AI làm gì, không làm gì, dữ liệu đến từ đâu và giới hạn ở đâu**. Việc có code và giao diện chưa đồng nghĩa chất lượng dự báo, độ an toàn hay hiệu quả reviewer đã được chứng minh bằng thực nghiệm.

@@ -30,28 +30,6 @@ public sealed class GameRoom
     public List<RoomMember> Members { get; init; } = [];
     public List<ChatMessage> ChatMessages { get; init; } = [];
 
-    public static GameRoom Restore(
-        Guid id,
-        int roomCode,
-        string name,
-        Guid hostId,
-        int capacity,
-        RoomStatus status,
-        RoomSettings settings,
-        IReadOnlyList<RoomMember> members,
-        IReadOnlyList<ChatMessage> chatMessages) => new()
-    {
-        Id = id,
-        RoomCode = roomCode,
-        Name = name,
-        HostId = hostId,
-        Capacity = capacity,
-        Status = status,
-        Settings = settings,
-        Members = members.ToList(),
-        ChatMessages = chatMessages.ToList()
-    };
-
     public void AddMember(RoomMember member)
     {
         if (Status != RoomStatus.Available || Members.Count >= Capacity)
@@ -72,6 +50,14 @@ public sealed class GameRoom
         if (string.IsNullOrWhiteSpace(text))
         {
             return;
+        }
+        if (text.Trim().Length > 500)
+        {
+            throw new DomainException("Chat messages must be 500 characters or fewer.");
+        }
+        if (ChatMessages.Count >= 200)
+        {
+            ChatMessages.RemoveRange(0, ChatMessages.Count - 199);
         }
         ChatMessages.Add(new ChatMessage(Guid.NewGuid(), senderId, senderName, text.Trim(), DateTimeOffset.UtcNow));
     }

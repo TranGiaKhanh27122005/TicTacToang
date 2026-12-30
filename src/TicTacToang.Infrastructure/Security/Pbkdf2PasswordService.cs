@@ -5,7 +5,7 @@ namespace TicTacToang.Infrastructure.Security;
 
 public sealed class Pbkdf2PasswordService : IPasswordService
 {
-    private const int Iterations = 100_000;
+    private const int Iterations = 600_000;
     private const int KeySize = 32;
 
     public string Hash(string password)
@@ -17,17 +17,13 @@ public sealed class Pbkdf2PasswordService : IPasswordService
 
     public bool Verify(string password, string hash)
     {
-        if (IsBcrypt(hash))
-        {
-            return BCrypt.Net.BCrypt.Verify(password, hash);
-        }
-
         try
         {
             var parts = hash.Split('.');
-            if (parts.Length != 3 || !int.TryParse(parts[0], out var iterations)) return false;
+            if (parts.Length != 3 || !int.TryParse(parts[0], out var iterations) || iterations < 1) return false;
             var salt = Convert.FromBase64String(parts[1]);
             var expected = Convert.FromBase64String(parts[2]);
+            if (salt.Length < 16 || expected.Length != KeySize) return false;
             var actual = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, expected.Length);
             return CryptographicOperations.FixedTimeEquals(expected, actual);
         }
@@ -37,10 +33,9 @@ public sealed class Pbkdf2PasswordService : IPasswordService
         }
     }
 
-    public bool NeedsRehash(string hash) => IsBcrypt(hash);
-
-    private static bool IsBcrypt(string hash) =>
-        hash.StartsWith("$2a$", StringComparison.Ordinal) ||
-        hash.StartsWith("$2b$", StringComparison.Ordinal) ||
-        hash.StartsWith("$2y$", StringComparison.Ordinal);
+    public bool NeedsRehash(string hash)
+    {
+        var parts = hash.Split('.');
+        return parts.Length != 3 || !int.TryParse(parts[0], out var iterations) || iterations < Iterations;
+    }
 }

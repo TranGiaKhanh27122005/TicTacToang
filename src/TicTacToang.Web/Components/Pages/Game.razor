@@ -1,24 +1,36 @@
 @page "/game/{Id}"
 @inject MatchService Matches
+@inject MoveAnalysisService MoveAnalysis
 @inject UserSession Session
 @inject NavigationManager Navigation
 
-@if (_match is not null)
+@if (_forbidden)
+{
+    <section class="empty-state"><h1>403</h1><p>You can only access matches you joined.</p><a class="button" href="/main-menu">Back to Menu</a></section>
+}
+else if (_match is not null)
 {
     <header class="match-header">
-        <a class="return-button" href="/main-menu">Back to Menu</a>
+        @if (_match.Status == MatchStatus.Active)
+        {
+            <button class="danger" @onclick="LeaveAsync">@(_match.Moves.Count == 0 ? "Abort" : "Resign")</button>
+        }
+        else
+        {
+            <a class="button" href="/main-menu">Back to Menu</a>
+        }
         @foreach (var player in _match.Players)
         {
             <div class="opponent" @key="player.Marker">
                 <strong>@player.Name</strong>
-                <span>@player.Marker</span>
+                <span>@player.MarkerLabel</span>
             </div>
         }
         <div class="turn">@(_match.Status == MatchStatus.Active ? $"{_match.CurrentTurn}'s turn" : ResultText())</div>
-        <button class="danger" @onclick="ResignAsync" disabled="@(_match.Status != MatchStatus.Active || _match.Mode == GameMode.Local)">Resign</button>
+        <button class="analysis-button" @onclick="AnalyzeAsync" disabled="@(_match.Status != MatchStatus.Active || _analyzing)">@(_analyzing ? "Analyzing..." : "Analyze move")</button>
     </header>
     @if (_error is not null) { <p class="alert-error">@_error</p> }
-    <div class="@($"board board-{_match.BoardSize}")">
+    <div class="@($"board board-{_match.BoardSize} board-style-{StyleClass()}")">
         @for (var row = 0; row < _match.BoardSize; row++)
         {
             var selectedRow = row;
@@ -27,12 +39,40 @@
                 var selectedColumn = column;
                 var marker = _board![row, column];
                 var winning = _match.Result.WinningTiles.Any(tile => tile.Row == row && tile.Column == column);
-                <button class="cell @(winning ? "winning" : "")" disabled="@(marker is not null || _match.Status != MatchStatus.Active)" @onclick="() => PlayAsync(selectedRow, selectedColumn)">
-                    <span class="@marker">@marker</span>
+                var recommended = _analysis?.RecommendedMove.Row == row && _analysis.RecommendedMove.Column == column;
+                <button class="cell @(winning ? "winning" : "") @(recommended ? "recommended" : "")" disabled="@(marker is not null || _match.Status != MatchStatus.Active)" @onclick="() => PlayAsync(selectedRow, selectedColumn)">
+                    <span class="@marker">@DisplayMarker(marker)</span>
                 </button>
             }
         }
     </div>
+    @if (_analysis is not null)
+    {
+        <section class="analysis-panel" aria-live="polite">
+            <div>
+                <p class="eyebrow">AI move review</p>
+                <h2>@_analysis.Narrative.Title</h2>
+                <p>@_analysis.Narrative.Explanation</p>
+                <p class="muted">@_analysis.Narrative.Advice</p>
+            </div>
+            <div class="analysis-recommendation">
+                <span>@_analysis.RiskLevel</span>
+                <strong>Row @(_analysis.RecommendedMove.Row + 1), column @(_analysis.RecommendedMove.Column + 1)</strong>
+                <small>@_analysis.RecommendedMove.Reason</small>
+            </div>
+            @if (_analysis.Alternatives.Count > 0)
+            {
+                <div class="analysis-alternatives">
+                    <span>Alternatives</span>
+                    @foreach (var alternative in _analysis.Alternatives)
+                    {
+                        <small>R@(alternative.Row + 1) C@(alternative.Column + 1): @alternative.Reason</small>
+                    }
+                </div>
+            }
+            <small class="analysis-source">@_analysis.Provider | @_analysis.Model</small>
+        </section>
+    }
     <footer class="match-footer">@_match.Moves.Count moves played | Board @_match.BoardSize x @_match.BoardSize | @_match.Mode</footer>
 }
 
@@ -41,10 +81,21 @@
     private Match? _match;
     private string?[,]? _board;
     private string? _error;
+    private MoveAnalysisResult? _analysis;
+    private bool _analyzing;
+    private bool _forbidden;
     protected override void OnParametersSet()
     {
         if (!Session.IsAuthenticated) { Navigation.NavigateTo("/login"); return; }
-        _match = Matches.Get(Id);
+        var match = Matches.Get(Id);
+        if (!Session.IsAdmin && !match.Players.Any(player => player.PlayerId == Session.Player!.Id))
+        {
+            _forbidden = true;
+            _match = null;
+            return;
+        }
+        _forbidden = false;
+        _match = match;
         _board = _match.BuildBoard();
     }
     private async Task PlayAsync(int row, int column)
@@ -53,13 +104,32 @@
         {
             _match = await Matches.PlayAsync(Id, new PlayMoveRequest(Session.Player!.Id, row, column));
             _board = _match.BuildBoard();
+            _analysis = null;
         }
         catch (Exception ex) { _error = ex.Message; }
     }
-    private async Task ResignAsync()
+    private async Task LeaveAsync()
     {
-        _match = await Matches.ResignAsync(Id, Session.Player!.Id);
+        _match = _match!.Moves.Count == 0
+            ? await Matches.AbortAsync(Id, Session.Player!.Id)
+            : await Matches.ResignAsync(Id, Session.Player!.Id);
         _board = _match.BuildBoard();
     }
-    private string ResultText() => _match!.Result.IsDraw ? "Draw" : _match.Result.Winner is null ? "Match ended" : $"{_match.Result.Winner} wins";
+    private async Task AnalyzeAsync()
+    {
+        try
+        {
+            _error = null;
+            _analyzing = true;
+            _analysis = await MoveAnalysis.AnalyzeAsync(Id, Session.Player!.Id);
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _analyzing = false; }
+    }
+    private string DisplayMarker(string? marker) => marker is null ? "" :
+        _match!.Players.FirstOrDefault(player => player.Marker.ToString() == marker)?.MarkerLabel ?? marker;
+    private string StyleClass() => _match!.BoardStyle.ToLowerInvariant();
+    private string ResultText() => _match!.Status == MatchStatus.Abandoned ? "Match aborted" :
+        _match.Result.IsDraw ? "Draw" : _match.Result.Winner is null ? "Match ended" :
+        _match.Result.Reason == WinReason.Resignation ? $"{_match.Result.Winner} wins by resignation" : $"{_match.Result.Winner} wins";
 }

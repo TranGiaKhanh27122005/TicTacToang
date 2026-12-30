@@ -1,5 +1,21 @@
 # Deployment Guide
 
+## Transferring an existing SQLite database to PostgreSQL
+
+`tools/DatabaseTransfer` copies the mapped application tables from SQLite to a **new, empty** PostgreSQL database. The source is opened read-only. The target schema is created first, then rows are inserted in one transaction and checked by table count before commit. Existing target tables cause the tool to stop; it will not overwrite an existing deployment. If a failure occurs, verify the target state before retrying: an empty schema may remain, and a connection failure during commit can leave an uncertain outcome.
+
+Stop application writers and take a backup of the SQLite database before migration. Keep the backup private because it contains accounts and transaction data. Never commit the backup, passwords, or connection string. Configure the target connection with the environment variable below using a securely supplied connection string; do not use the example local password for a hosted database.
+
+```powershell
+$env:TICTACTOANG_TRANSFER_POSTGRES = '<PostgreSQL connection string>'
+dotnet run --project tools/DatabaseTransfer/DatabaseTransfer.csproj -- Data/tictactoang.db
+Remove-Item Env:TICTACTOANG_TRANSFER_POSTGRES
+```
+
+The tool prints table names and row counts, not account details. It transfers the mapped tables including optional analytics cache/audit/activity tables when present. Internal SQLite metadata and unmapped tables are not copied. Counts alone do not prove all workflows work: validate representative accounts, match history, revenue, tenant isolation, and login against the destination before any public deployment.
+
+The initial local test used PostgreSQL in a Docker container bound to `127.0.0.1:55432`; it is not an AWS database and remains running until its owner stops it. A public deployment still needs secure network access, TLS, credentials management, backups, and appropriately restricted database permissions.
+
 This project can be deployed as a Docker web service. Docker is the recommended path because the app uses Blazor Server and needs predictable runtime settings.
 
 ## Recommended Host
@@ -77,6 +93,8 @@ ConnectionStrings__DefaultConnection=Data Source=/app/Data/tictactoang.db
 
 For Render cloud deployment, `render.yaml` overrides the database provider to `Postgres`, injects the PostgreSQL connection string, and generates a JWT signing key.
 
+The current Render blueprint deploys the Blazor web app directly, so the separate REST API does not require a browser CORS origin there. If you deploy the API separately, set `Cors__AllowedOrigins__0` to the exact HTTPS address of the frontend. The API refuses to start outside Development if `Jwt__Key` or an allowed CORS origin is missing.
+
 For another host using PostgreSQL, set:
 
 ```text
@@ -85,6 +103,7 @@ ConnectionStrings__DefaultConnection=<your PostgreSQL connection string>
 Jwt__Key=<a long random secret>
 Jwt__Issuer=TicTacToang
 Jwt__Audience=TicTacToang.Client
+Cors__AllowedOrigins__0=https://your-frontend.example
 ```
 
 ## Deploy To Another Docker Host
@@ -103,8 +122,8 @@ Then open the server IP or domain.
 | Type | Username | Password |
 | --- | --- | --- |
 | Admin | `admin` | `Admin@1234` |
-| Premium player | `PlayerA` | `PlayerA@123` |
-| Normal player | `PlayerB` | `PlayerB@123` |
+| Premium player | `playera` | `PlayerA@123` |
+| Normal player | `playerb` | `PlayerB@123` |
 
 Additional demo accounts use:
 

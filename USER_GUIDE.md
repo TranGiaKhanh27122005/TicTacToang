@@ -53,8 +53,8 @@ Get-NetTCPConnection -LocalPort 5098 -ErrorAction SilentlyContinue | ForEach-Obj
 | Account Type | Username | Password |
 | --- | --- | --- |
 | Admin | `admin` | `Admin@1234` |
-| Premium player | `PlayerA` | `PlayerA@123` |
-| Normal player | `PlayerB` | `PlayerB@123` |
+| Premium player | `playera` | `PlayerA@123` |
+| Normal player | `playerb` | `PlayerB@123` |
 
 Additional demo users are seeded for dashboard and management testing. They all use:
 
@@ -203,6 +203,14 @@ Authorization: Bearer <token>
 ```
 
 Admin API endpoints require an admin JWT.
+
+For a separate production API deployment, also configure an explicit allowed frontend origin:
+
+```text
+Cors__AllowedOrigins__0=https://your-frontend.example
+```
+
+The membership screen is a sandbox payment simulation. It records a transaction for dashboard and revenue-forecast demonstrations; it does not charge a real PayPal account.
 
 ## EF Core Migrations
 

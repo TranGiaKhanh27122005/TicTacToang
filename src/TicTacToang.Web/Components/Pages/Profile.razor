@@ -3,6 +3,7 @@
 @inject PlayerService Players
 @inject MatchService Matches
 @inject NavigationManager Navigation
+@inject Microsoft.AspNetCore.Components.Server.ProtectedBrowserStorage.ProtectedLocalStorage BrowserStorage
 
 @if (Session.Player is not null)
 {
@@ -28,6 +29,7 @@
                 <dl>
                     <dt>Matches</dt><dd>@Matches.History(Session.Player.Id).Count</dd>
                     <dt>Country</dt><dd>@Session.Player.Country</dd>
+                    <dt>Tenant</dt><dd>@Session.Player.TenantName</dd>
                     <dt>Role</dt><dd>@Session.Player.Role</dd>
                     <dt>Subscription Ends</dt><dd>@(Session.Player.SubscriptionEndDate?.ToString("dd MMM yyyy") ?? "None")</dd>
                     <dt>User ID</dt><dd class="profile-id">@Session.Player.Id</dd>
@@ -115,7 +117,7 @@
 
     private async Task ChangePasswordAsync()
     {
-        try { await Players.ChangePasswordAsync(Session.Player!.Id, _currentPassword, _newPassword); _failed = false; _message = "Password changed."; }
+        try { await Players.ChangePasswordAsync(Session.Player!.Id, _currentPassword, _newPassword); await BrowserStorage.DeleteAsync("tictactoang.session"); Session.SignOut(); Navigation.NavigateTo("/login"); }
         catch (Exception ex) { _failed = true; _message = ex.Message; }
     }
 

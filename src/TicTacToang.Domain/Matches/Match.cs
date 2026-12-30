@@ -18,7 +18,11 @@ public sealed record MatchPlayer(
     string Avatar = "",
     bool IsAi = false,
     AiDifficulty? AiDifficulty = null,
-    int Rank = 1200);
+    int Rank = 1200,
+    string DisplayMarker = "")
+{
+    public string MarkerLabel => string.IsNullOrWhiteSpace(DisplayMarker) ? Marker.ToString() : DisplayMarker;
+}
 
 public sealed record Move(int Number, Marker Marker, int Row, int Column, DateTimeOffset PlayedAt, int TimeTakenSeconds);
 
@@ -34,6 +38,7 @@ public sealed class Match
 {
     public string Id { get; init; } = $"game-{Guid.NewGuid():N}";
     public int BoardSize { get; init; }
+    public string BoardStyle { get; init; } = "Classic";
     public GameMode Mode { get; init; }
     public int TimeControlSeconds { get; init; }
     public MatchPlayer PlayerX { get; init; } = null!;
@@ -48,7 +53,14 @@ public sealed class Match
 
     public IReadOnlyList<MatchPlayer> Players => PlayerA is null ? [PlayerX, PlayerO] : [PlayerX, PlayerO, PlayerA];
 
-    public static Match Create(GameMode mode, int boardSize, int timeControlSeconds, MatchPlayer playerX, MatchPlayer playerO, MatchPlayer? playerA = null)
+    public static Match Create(
+        GameMode mode,
+        int boardSize,
+        int timeControlSeconds,
+        MatchPlayer playerX,
+        MatchPlayer playerO,
+        MatchPlayer? playerA = null,
+        string boardStyle = "Classic")
     {
         if (boardSize is not (10 or 15))
         {
@@ -59,52 +71,21 @@ public sealed class Match
         {
             throw new DomainException("Time control must be between 30 and 720 seconds.");
         }
+        if (boardStyle is not ("Classic" or "Modern" or "Minimal"))
+        {
+            throw new DomainException("Board style must be Classic, Modern, or Minimal.");
+        }
 
         return new Match
         {
             BoardSize = boardSize,
+            BoardStyle = boardStyle,
             Mode = mode,
             TimeControlSeconds = timeControlSeconds,
             PlayerX = playerX with { Marker = Marker.X },
             PlayerO = playerO with { Marker = Marker.O },
             PlayerA = playerA is null ? null : playerA with { Marker = Marker.A },
             Status = mode == GameMode.Multiplayer && playerO.PlayerId is null ? MatchStatus.Waiting : MatchStatus.Active
-        };
-    }
-
-    public static Match Restore(
-        string id,
-        GameMode mode,
-        int boardSize,
-        int timeControlSeconds,
-        IReadOnlyList<MatchPlayer> players,
-        Marker currentTurn,
-        MatchStatus status,
-        IReadOnlyList<Move> moves,
-        MatchResult result,
-        DateTimeOffset startedAt,
-        DateTimeOffset? completedAt)
-    {
-        if (players.Count is < 2 or > 3)
-        {
-            throw new DomainException("Imported matches must contain two or three players.");
-        }
-
-        return new Match
-        {
-            Id = id,
-            BoardSize = boardSize,
-            Mode = mode,
-            TimeControlSeconds = timeControlSeconds,
-            PlayerX = players[0] with { Marker = Marker.X },
-            PlayerO = players[1] with { Marker = Marker.O },
-            PlayerA = players.Count == 3 ? players[2] with { Marker = Marker.A } : null,
-            CurrentTurn = currentTurn,
-            Status = status,
-            Moves = moves.ToList(),
-            Result = result,
-            StartedAt = startedAt,
-            CompletedAt = completedAt
         };
     }
 

@@ -13,6 +13,7 @@ WORKDIR /app
 ENV ASPNETCORE_ENVIRONMENT=Production
 ENV Database__Provider=Sqlite
 ENV ConnectionStrings__DefaultConnection="Data Source=/app/Data/tictactoang.db"
+ENV Seed__DemoData=false
 
 COPY --from=build /app/publish .
 RUN mkdir -p /app/Data

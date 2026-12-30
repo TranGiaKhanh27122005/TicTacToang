@@ -1,10 +1,13 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using TicTacToang.Application.Abstractions;
+using TicTacToang.Domain.Analytics;
+using TicTacToang.Domain.Membership;
 using TicTacToang.Domain.Matches;
 using TicTacToang.Domain.Players;
 using TicTacToang.Domain.Rooms;
 using TicTacToang.Domain.Social;
+using TicTacToang.Domain.Tenants;
 using TicTacToang.Infrastructure.Security;
 
 namespace TicTacToang.Infrastructure.Persistence;
@@ -20,11 +23,14 @@ public sealed class JsonApplicationStore : IApplicationStore
     };
 
     public List<Player> Players { get; private set; } = [];
+    public List<Tenant> Tenants { get; private set; } = [];
     public List<Match> Matches { get; private set; } = [];
     public List<GameRoom> Rooms { get; private set; } = [];
     public List<FriendRequest> FriendRequests { get; private set; } = [];
     public List<Friendship> Friendships { get; private set; } = [];
     public List<RoomInvite> RoomInvites { get; private set; } = [];
+    public List<AiAnalysisAudit> AiAnalysisAudits { get; private set; } = [];
+    public List<MembershipTransaction> MembershipTransactions { get; private set; } = [];
 
     public JsonApplicationStore(string? path = null)
     {
@@ -38,7 +44,7 @@ public sealed class JsonApplicationStore : IApplicationStore
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            var state = new StoreState(Players, Matches, Rooms, FriendRequests, Friendships, RoomInvites);
+            var state = new StoreState(Players, Matches, Rooms, FriendRequests, Friendships, RoomInvites, AiAnalysisAudits, MembershipTransactions, Tenants);
             await File.WriteAllTextAsync(_path, JsonSerializer.Serialize(state, _options), cancellationToken);
         }
         finally
@@ -55,11 +61,15 @@ public sealed class JsonApplicationStore : IApplicationStore
             if (loaded is not null)
             {
                 Players = loaded.Players;
+                Tenants = loaded.Tenants ?? [];
                 Matches = loaded.Matches;
                 Rooms = loaded.Rooms;
                 FriendRequests = loaded.FriendRequests;
                 Friendships = loaded.Friendships;
                 RoomInvites = loaded.RoomInvites;
+                AiAnalysisAudits = loaded.AiAnalysisAudits ?? [];
+                MembershipTransactions = loaded.MembershipTransactions ?? [];
+                if (EnsureTenantData()) File.WriteAllText(_path, JsonSerializer.Serialize(new StoreState(Players, Matches, Rooms, FriendRequests, Friendships, RoomInvites, AiAnalysisAudits, MembershipTransactions, Tenants), _options));
                 return;
             }
         }
@@ -82,9 +92,31 @@ public sealed class JsonApplicationStore : IApplicationStore
             Country = "Vietnam", PasswordHash = passwords.Hash("PlayerB@123")
         };
         Players.AddRange([admin, playerA, playerB]);
+        EnsureTenantData();
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var state = new StoreState(Players, Matches, Rooms, FriendRequests, Friendships, RoomInvites);
+        var state = new StoreState(Players, Matches, Rooms, FriendRequests, Friendships, RoomInvites, AiAnalysisAudits, MembershipTransactions, Tenants);
         File.WriteAllText(_path, JsonSerializer.Serialize(state, _options));
+    }
+
+    private bool EnsureTenantData()
+    {
+        var changed = false;
+        foreach (var defaultTenant in TenantCatalog.DefaultTenants)
+        {
+            if (Tenants.Any(tenant => tenant.Id == defaultTenant.Id)) continue;
+            Tenants.Add(defaultTenant);
+            changed = true;
+        }
+
+        var validTenantIds = Tenants.Where(tenant => tenant.IsActive).Select(tenant => tenant.Id).ToHashSet();
+        foreach (var player in Players)
+        {
+            if (player.TenantId != Guid.Empty && validTenantIds.Contains(player.TenantId)) continue;
+            player.TenantId = TenantCatalog.ResolveForCountry(player.Country);
+            changed = true;
+        }
+
+        return changed;
     }
 
     private sealed record StoreState(
@@ -93,5 +125,8 @@ public sealed class JsonApplicationStore : IApplicationStore
         List<GameRoom> Rooms,
         List<FriendRequest> FriendRequests,
         List<Friendship> Friendships,
-        List<RoomInvite> RoomInvites);
+        List<RoomInvite> RoomInvites,
+        List<AiAnalysisAudit>? AiAnalysisAudits = null,
+        List<MembershipTransaction>? MembershipTransactions = null,
+        List<Tenant>? Tenants = null);
 }

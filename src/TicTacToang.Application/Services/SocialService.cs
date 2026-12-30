@@ -1,5 +1,4 @@
 using TicTacToang.Application.Abstractions;
-using TicTacToang.Application.Contracts;
 using TicTacToang.Domain.Common;
 using TicTacToang.Domain.Social;
 
@@ -13,46 +12,6 @@ public sealed class SocialService(IApplicationStore store, PlayerService players
         store.FriendRequests.Where(request => request.RequesterId == playerId || request.RecipientId == playerId).ToList();
     public IReadOnlyList<RoomInvite> Invites(Guid playerId) =>
         store.RoomInvites.Where(invite => invite.RecipientId == playerId).OrderByDescending(invite => invite.CreatedAt).ToList();
-
-    public IReadOnlyList<FriendSummary> FriendSummaries(Guid playerId)
-    {
-        var result = new List<FriendSummary>();
-        foreach (var link in Friends(playerId))
-        {
-            var friendId = link.UserA == playerId ? link.UserB : link.UserA;
-            var friend = store.Players.FirstOrDefault(player => player.Id == friendId);
-            if (friend is null) continue;
-            result.Add(new FriendSummary(friend.Id, friend.Name, friend.Username, friend.Avatar,
-                friend.LastSeenAt >= DateTimeOffset.UtcNow.AddMinutes(-10)));
-        }
-        return result.OrderByDescending(friend => friend.IsOnline).ThenBy(friend => friend.Name).ToList();
-    }
-
-    public IReadOnlyList<SocialAlertSummary> AlertSummaries(Guid playerId)
-    {
-        var result = new List<SocialAlertSummary>();
-        foreach (var invite in store.RoomInvites.Where(invite => invite.RecipientId == playerId && invite.Status == RequestStatus.Pending))
-        {
-            var sender = store.Players.FirstOrDefault(player => player.Id == invite.SenderId);
-            if (sender is null) continue;
-            result.Add(new SocialAlertSummary(invite.Id, sender.Name,
-                store.Rooms.FirstOrDefault(room => room.Id == invite.RoomId)?.Name ?? "Game Room",
-                invite.RoomId, invite.CreatedAt));
-        }
-        return result.OrderByDescending(alert => alert.CreatedAt).ToList();
-    }
-
-    public IReadOnlyList<FriendRequestSummary> PendingRequestSummaries(Guid playerId)
-    {
-        var result = new List<FriendRequestSummary>();
-        foreach (var request in store.FriendRequests.Where(request => request.RecipientId == playerId && request.Status == RequestStatus.Pending))
-        {
-            var sender = store.Players.FirstOrDefault(player => player.Id == request.RequesterId);
-            if (sender is null) continue;
-            result.Add(new FriendRequestSummary(request.Id, sender.Name, sender.Username, sender.Avatar, request.CreatedAt));
-        }
-        return result.OrderByDescending(request => request.CreatedAt).ToList();
-    }
 
     public async Task<FriendRequest> SendRequestAsync(Guid requesterId, Guid recipientId)
     {
@@ -82,6 +41,13 @@ public sealed class SocialService(IApplicationStore store, PlayerService players
     public async Task<RoomInvite> InviteToRoomAsync(Guid senderId, Guid recipientId, Guid roomId)
     {
         players.Find(senderId).RequireActive();
+        players.Find(recipientId);
+        var room = store.Rooms.FirstOrDefault(candidate => candidate.Id == roomId)
+            ?? throw new DomainException("Room not found.");
+        if (!room.Members.Any(member => member.PlayerId == senderId))
+        {
+            throw new DomainException("Only room members can send room invites.");
+        }
         var invite = new RoomInvite { SenderId = senderId, RecipientId = recipientId, RoomId = roomId };
         store.RoomInvites.Add(invite);
         await store.SaveAsync();

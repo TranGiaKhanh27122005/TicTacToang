@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TicTacToang.Domain\TicTacToang.Domain.csproj" />
+    <ProjectReference Include="..\..\src\TicTacToang.Application\TicTacToang.Application.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

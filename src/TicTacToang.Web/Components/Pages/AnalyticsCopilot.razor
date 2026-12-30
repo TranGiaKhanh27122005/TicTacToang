@@ -1,0 +1,181 @@
+@page "/analytics-copilot"
+@inject UserSession Session
+@inject AnalyticsCopilotService Copilot
+@inject AnalyticsConversationService Conversation
+@inject SiteActivityService SiteActivity
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject ILogger<AnalyticsCopilot> Logger
+@implements IAsyncDisposable
+
+<style>
+    .copilot-page{width:min(1320px,calc(100% - 2rem));min-height:calc(100vh - 3.6rem);margin:0 auto;padding:1.2rem 0 3rem}.copilot-back{margin-bottom:2rem}
+    .copilot-header{display:flex;align-items:end;justify-content:space-between;gap:1.25rem;margin-bottom:1.6rem}.copilot-eyebrow{margin:0 0 .55rem;color:#8fe7ff;font-size:.78rem;font-weight:800;letter-spacing:.14em}.copilot-header h1{margin:0;color:#fff;font-size:clamp(2.3rem,5vw,4.1rem);line-height:1.05}.copilot-header p{max-width:720px;margin:.8rem 0 0;color:#a7b2d0;line-height:1.55}
+    .copilot-refresh{min-width:118px;white-space:nowrap}.copilot-refresh:disabled{opacity:.55;cursor:wait}.copilot-alert{margin-bottom:1rem;padding:.9rem 1rem;border:1px solid rgba(255,126,151,.4);border-radius:10px;background:rgba(117,28,59,.2);color:#ffd4de}
+    .copilot-meta{display:flex;flex-wrap:wrap;gap:.65rem;margin-bottom:1rem}.copilot-meta span{border:1px solid rgba(118,143,227,.32);border-radius:999px;padding:.35rem .7rem;background:rgba(11,18,44,.65);color:#cad5f3;font-size:.84rem}
+    .copilot-chat{display:grid;gap:.8rem;margin-bottom:1rem;padding:1.1rem 1.25rem;border:1px solid rgba(94,205,255,.25);border-radius:12px;background:linear-gradient(145deg,rgba(17,42,76,.7),rgba(10,15,38,.94))}.copilot-chat h2{margin:0;color:#fff;font-size:1.2rem}.copilot-chat p{margin:0;color:#aab8d5;font-size:.9rem}.copilot-chat-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.7rem}.copilot-chat-form input{min-width:0;height:44px;padding:0 .9rem;border:1px solid rgba(142,164,233,.35);border-radius:8px;background:#0c1430;color:#eef3ff}.copilot-chat-form button{min-width:92px}.copilot-chat-result{padding:.85rem 1rem;border-left:3px solid #6bb9ff;background:rgba(18,28,63,.65);color:#dce7ff;line-height:1.55}.copilot-plan{margin:0;color:#89a0cd;font-size:.8rem}
+    .copilot-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;margin-bottom:1rem}.copilot-summary article,.copilot-table-panel{border:1px solid rgba(120,145,229,.22);border-radius:12px;background:linear-gradient(145deg,rgba(25,34,75,.86),rgba(9,15,37,.94));box-shadow:0 15px 32px rgba(0,0,0,.16)}.copilot-summary article{padding:1.15rem}.copilot-summary span{display:block;color:#8998bf;font-size:.84rem}.copilot-summary strong{display:block;margin-top:.5rem;color:#fff;font-size:1.55rem}
+    .site-activity-head{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1.15rem 1.25rem;border-bottom:1px solid rgba(148,166,231,.14)}.site-activity-head h2{margin:0;color:#fff;font-size:1.25rem}.site-activity-head p{margin:.25rem 0 0;color:#96a4c8;font-size:.9rem}.site-activity-head select{min-height:38px;border:1px solid rgba(142,164,233,.35);border-radius:8px;padding:0 .7rem;background:#0c1430;color:#eef3ff}.site-activity-total{padding:.9rem 1.25rem;color:#9caad0;border-bottom:1px solid rgba(148,166,231,.11)}
+    .copilot-chart-panel{height:330px;margin-bottom:1rem;padding:1rem 1.25rem;border:1px solid rgba(120,145,229,.22);border-radius:12px;background:linear-gradient(145deg,rgba(25,34,75,.86),rgba(9,15,37,.94));box-shadow:0 15px 32px rgba(0,0,0,.16)}.site-activity-chart{height:280px;padding:1rem 1.25rem}.copilot-chart-panel canvas{max-width:100%}
+    .revenue-controls{display:flex;align-items:end;flex-wrap:wrap;gap:.75rem;margin-bottom:1rem;padding:1rem 1.25rem;border:1px solid rgba(120,145,229,.22);border-radius:12px;background:rgba(12,20,48,.72)}.revenue-controls label{display:grid;gap:.35rem;color:#9dacd0;font-size:.78rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase}.revenue-controls select{min-width:132px;height:40px;border:1px solid rgba(142,164,233,.35);border-radius:8px;padding:0 .7rem;background:#0c1430;color:#eef3ff}.revenue-controls button{height:40px}.revenue-controls .filter-reset{background:transparent;color:#aebce0;border:1px solid rgba(142,164,233,.35)}
+    .copilot-table-panel{overflow:hidden}.copilot-table-heading{display:flex;justify-content:space-between;gap:1rem;padding:1.15rem 1.25rem;border-bottom:1px solid rgba(148,166,231,.14)}.copilot-table-heading h2{margin:0;color:#fff;font-size:1.25rem}.copilot-table-heading p{margin:.25rem 0 0;color:#96a4c8;font-size:.9rem}.copilot-table{width:100%;border-collapse:collapse}.copilot-table th,.copilot-table td{padding:.9rem 1.25rem;border-bottom:1px solid rgba(148,166,231,.11);text-align:left}.copilot-table th{color:#8293be;font-size:.76rem;letter-spacing:.08em;text-transform:uppercase}.copilot-table td{color:#dbe4fb}.copilot-table td.net{color:#79e6bb;font-weight:800}.copilot-empty{padding:1.5rem;color:#a7b2d0}.copilot-forbidden{padding:2rem;border:1px solid rgba(255,126,151,.35);border-radius:12px;color:#ffd4de;background:rgba(117,28,59,.15)}
+    @@media(max-width:760px){.copilot-header{align-items:start;flex-direction:column}.copilot-summary{grid-template-columns:1fr}.copilot-table-panel{overflow-x:auto}.copilot-table{min-width:720px}.revenue-controls{align-items:stretch}.revenue-controls label{width:100%}.revenue-controls select,.revenue-controls button{width:100%}}
+</style>
+
+@if (_forbidden)
+{
+    <main class="copilot-page"><a class="return-button copilot-back" href="/main-menu">Back to Menu</a><section class="copilot-forbidden"><h1>403</h1><p>Analytics Copilot requires an Analyst, Manager, or Admin account.</p></section></main>
+}
+else if (_dashboard is not null && Session.Player is not null)
+{
+    <main class="copilot-page">
+        <a class="return-button copilot-back" href="/main-menu">Back to Menu</a>
+        <header class="copilot-header"><div><p class="copilot-eyebrow">ANALYTICS COPILOT</p><h1>Revenue by Arena</h1><p>Filter theo tháng vẫn giữ biểu đồ theo trục thời gian. Sort chỉ thay đổi thứ tự bảng revenue.</p></div><button class="copilot-refresh" type="button" @onclick="RefreshAsync" disabled="@_refreshing">@(_refreshing ? "Refreshing..." : "Refresh")</button></header>
+        @if (!string.IsNullOrWhiteSpace(_error)){<p class="copilot-alert" role="alert">@_error</p>}
+        <section class="copilot-meta"><span>Scope: @_dashboard.Scope</span><span>Updated: @_dashboard.GeneratedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</span><span>Cache until: @_dashboard.RefreshAfter.ToLocalTime().ToString("HH:mm")</span><span>@_dashboard.RefreshesRemaining refreshes left this minute</span></section>
+        <section class="copilot-chat" aria-label="Analytics Copilot chat">
+            <h2>Ask Analytics Copilot</h2><p>Hỏi về doanh thu gộp, hoàn tiền hoặc doanh thu thuần trong 5 tháng gần nhất.</p>
+            <form class="copilot-chat-form" @onsubmit="AskAsync" @onsubmit:preventDefault="true"><input @bind="_question" maxlength="500" placeholder="Ví dụ: So sánh doanh thu thuần của toàn hệ thống" aria-label="Analytics question" /><button type="submit" disabled="@_asking">@(_asking ? "Thinking..." : "Ask")</button></form>
+            @if (_answer is not null){<div class="copilot-chat-result">@_answer.Message</div><p class="copilot-plan">Plan: KPI @_answer.Plan.KpiId | Scope @_answer.Plan.Scope | Chart @_answer.Plan.Chart | @_answer.Provider@(_answer.FromCache ? " | cache hit" : "")</p>}
+        </section>
+        <section class="copilot-summary">
+            <article><span>Net revenue</span><strong>@_dashboard.RevenueByArena.Sum(point => point.NetRevenue).ToString("C")</strong></article>
+            <article><span>Payments</span><strong>@_dashboard.RevenueByArena.Sum(point => point.GrossRevenue).ToString("C")</strong></article>
+            <article><span>Refunds</span><strong>@_dashboard.RevenueByArena.Sum(point => point.Refunds).ToString("C")</strong></article>
+        </section>
+        <section class="revenue-controls" aria-label="Revenue filters and sorting">
+            <label>From month<select @bind="_fromMonth">@foreach(var month in RevenueMonths){<option value="@month">@month</option>}</select></label>
+            <label>To month<select @bind="_toMonth">@foreach(var month in RevenueMonths){<option value="@month">@month</option>}</select></label>
+            <label>Table sort<select @bind="_sortOrder"><option value="net-desc">Net revenue: high to low</option><option value="net-asc">Net revenue: low to high</option></select></label>
+            <button type="button" @onclick="ApplyRevenueFilterAsync" disabled="@_filtering">@(_filtering ? "Applying..." : "Apply")</button>
+            <button class="filter-reset" type="button" @onclick="ResetRevenueFilterAsync" disabled="@_filtering">Last 5 months</button>
+        </section>
+        @if (RevenueChartKind != "table")
+        {
+            <section class="copilot-chart-panel" aria-label="Revenue chart"><canvas id="revenue-chart"></canvas></section>
+        }
+        <section class="copilot-table-panel"><div class="copilot-table-heading"><div><h2>Five-month ledger</h2><p>@(_dashboard.Scope == "Global" ? "All active Arenas" : Session.Player.TenantName)</p></div></div>
+            @if (_dashboard.RevenueByArena.Count == 0){<p class="copilot-empty">No membership transactions were found for this scope.</p>}
+            else {<table class="copilot-table"><thead><tr><th>Month</th><th>Arena</th><th>Payments</th><th>Refunds</th><th>Net revenue</th><th>Paying members</th></tr></thead><tbody>@foreach(var point in SortedRevenuePoints){<tr><td>@point.Month</td><td>@point.TenantName</td><td>@point.GrossRevenue.ToString("C")</td><td>@point.Refunds.ToString("C")</td><td class="net">@point.NetRevenue.ToString("C")</td><td>@point.PayingMembers</td></tr>}</tbody></table>}
+        </section>
+        @if (_siteActivity is not null)
+        {
+            <section class="copilot-table-panel" style="margin-top:1rem">
+                <div class="site-activity-head"><div><h2>Site Activeness</h2><p>Daily unique visitors and visits for the permitted scope.</p></div><select value="@_activityMonth" @onchange="OnActivityMonthChanged" aria-label="Site activity month">@foreach(var month in ActivityMonths){<option value="@month">@month</option>}</select></div>
+                <div class="site-activity-total">Scope: @_siteActivity.Scope | Total unique visitors: @_siteActivity.TotalUniqueVisitors | Total visits: @_siteActivity.TotalVisits</div>
+                <div class="site-activity-chart"><canvas id="site-activity-chart"></canvas></div>
+                <table class="copilot-table"><thead><tr><th>Date</th><th>Unique visitors</th><th>Visits</th></tr></thead><tbody>@foreach(var day in _siteActivity.Days){<tr><td>@day.Date.ToString("dd/MM/yyyy")</td><td>@day.UniqueVisitors</td><td>@day.Visits</td></tr>}</tbody></table>
+            </section>
+        }
+    </main>
+}
+
+@code {
+    private AnalyticsCopilotRevenueDashboard? _dashboard;
+    private string? _error;
+    private bool _forbidden;
+    private bool _refreshing;
+    private bool _asking;
+    private bool _filtering;
+    private bool _chartsRendered;
+    private string _question = "";
+    private AnalyticsCopilotQuestionResult? _answer;
+    private SiteActivityMonth? _siteActivity;
+    private string _fromMonth = DateTime.UtcNow.AddMonths(-4).ToString("yyyy-MM");
+    private string _toMonth = DateTime.UtcNow.ToString("yyyy-MM");
+    private string _sortOrder = "net-desc";
+    private string _activityMonth = DateTime.UtcNow.ToString("yyyy-MM");
+    private IReadOnlyList<string> ActivityMonths => Enumerable.Range(0, 12).Select(offset => DateTime.UtcNow.AddMonths(-offset).ToString("yyyy-MM")).ToList();
+    private string RevenueChartKind => _answer?.Plan.Chart is "line" or "bar" or "table"
+        ? _answer.Plan.Chart
+        : _dashboard?.Scope == "Global" ? "bar" : "line";
+    private IReadOnlyList<string> RevenueMonths => Enumerable.Range(0, 12).Select(offset => DateTime.UtcNow.AddMonths(-offset).ToString("yyyy-MM")).Order().ToList();
+    private IEnumerable<ArenaRevenuePoint> SortedRevenuePoints => _dashboard is null ? [] : _sortOrder == "net-asc"
+        ? _dashboard.RevenueByArena.OrderBy(point => point.NetRevenue).ThenBy(point => point.Month).ThenBy(point => point.TenantName)
+        : _dashboard.RevenueByArena.OrderByDescending(point => point.NetRevenue).ThenBy(point => point.Month).ThenBy(point => point.TenantName);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Session.IsAuthenticated) { Navigation.NavigateTo("/login"); return; }
+        if (!Session.CanViewBusinessAnalytics || Session.Player is null) { _forbidden = true; return; }
+        Load(false);
+        await LoadSiteActivityAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        _refreshing = true;
+        try { Load(true); }
+        finally { _refreshing = false; await InvokeAsync(StateHasChanged); }
+    }
+
+    private void Load(bool forceRefresh)
+    {
+        try { _error = null; _dashboard = Copilot.GetRevenueDashboard(Session.Player!, forceRefresh, fromMonth: _fromMonth, toMonth: _toMonth); }
+        catch (Exception exception) { _error = exception.Message; }
+    }
+
+    private async Task ApplyRevenueFilterAsync()
+    {
+        _filtering = true;
+        try { Load(false); }
+        finally { _filtering = false; await InvokeAsync(StateHasChanged); }
+    }
+
+    private async Task ResetRevenueFilterAsync()
+    {
+        _fromMonth = DateTime.UtcNow.AddMonths(-4).ToString("yyyy-MM");
+        _toMonth = DateTime.UtcNow.ToString("yyyy-MM");
+        await ApplyRevenueFilterAsync();
+    }
+
+    private async Task AskAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_question)) return;
+        _asking = true;
+        try
+        {
+            _error = null;
+            _answer = await Conversation.AskAsync(Session.Player!, _question);
+            if (_answer.Dashboard is not null) _dashboard = _answer.Dashboard;
+        }
+        catch (Exception exception) { _error = exception.Message; }
+        finally { _asking = false; }
+    }
+
+    private async Task OnActivityMonthChanged(ChangeEventArgs eventArgs)
+    {
+        _activityMonth = eventArgs.Value?.ToString() ?? _activityMonth;
+        await LoadSiteActivityAsync();
+    }
+
+    private async Task LoadSiteActivityAsync()
+    {
+        try { _siteActivity = await SiteActivity.GetMonthAsync(Session.Player!, _activityMonth); }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Unable to load site activity.");
+            _error = "Unable to load site activity. Please try again later.";
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_dashboard is not null && RevenueChartKind != "table")
+            await JS.InvokeVoidAsync("analyticsCharts.renderRevenue", "revenue-chart", _dashboard.RevenueByArena, RevenueChartKind);
+        if (_siteActivity is not null)
+            await JS.InvokeVoidAsync("analyticsCharts.renderSiteActivity", "site-activity-chart", _siteActivity.Days);
+        _chartsRendered = true;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!_chartsRendered) return;
+        try
+        {
+            await JS.InvokeVoidAsync("analyticsCharts.dispose", "revenue-chart");
+            await JS.InvokeVoidAsync("analyticsCharts.dispose", "site-activity-chart");
+        }
+        catch (JSDisconnectedException) { }
+    }
+}

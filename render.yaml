@@ -8,6 +8,8 @@ services:
         value: Production
       - key: Database__Provider
         value: Postgres
+      - key: Seed__DemoData
+        value: false
       - key: ConnectionStrings__DefaultConnection
         fromDatabase:
           name: tictactoang-db
