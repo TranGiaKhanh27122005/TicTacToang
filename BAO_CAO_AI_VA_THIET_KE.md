@@ -6,7 +6,7 @@ TicTacToang là ứng dụng web chơi cờ Gomoku được kết hợp các ch�
 
 Mục tiêu tích hợp AI là hỗ trợ phân tích nước đi, giải thích các chỉ số vận hành và chuyển câu hỏi ngôn ngữ tự nhiên thành kế hoạch phân tích có cấu trúc. Hệ thống được thiết kế để **quyền truy cập, phép tính và hành động quan trọng vẫn do mã phía server quyết định**, không giao trực tiếp cho mô hình ngôn ngữ.
 
-> Báo cáo mô tả mã nguồn tại commit `31cf849` và trạng thái triển khai demo AWS được ghi nhận trong quá trình thực hiện. Dữ liệu seed và cấu hình LLM có thể khác nhau giữa local và môi trường triển khai.
+> Báo cáo mô tả mã nguồn tại commit `fb03a21` và trạng thái triển khai demo AWS được ghi nhận trong quá trình thực hiện. Dữ liệu seed và cấu hình LLM có thể khác nhau giữa local và môi trường triển khai.
 
 ## 2. Kiến trúc tổng quan
 
@@ -127,7 +127,7 @@ Nếu Admin hỏi mà không rõ phạm vi, Copilot có thể hỏi lại phạm
 
 Reviewer là một bước kiểm tra bổ sung, không phải nhiều AI tranh luận liên tục.
 
-1. Rule C# kiểm tra plan/câu hỏi có dấu hiệu cần review, ví dụ scope Global, yêu cầu so sánh, forecast/trend hoặc shape plan không thuộc danh sách mong đợi.
+1. Rule C# kiểm tra plan/câu hỏi có dấu hiệu cần review, ví dụ yêu cầu so sánh, forecast/trend hoặc shape plan không thuộc danh sách mong đợi. Từ “Arena” hoặc phạm vi Global đơn thuần không tự kích hoạt reviewer.
 2. Nếu không cần review, không có lần gọi reviewer thứ hai.
 3. Nếu cần review, provider Ollama hoặc OpenAI nhận câu hỏi và plan, trả `approved` cùng lý do.
 4. Reviewer từ chối thì hệ thống yêu cầu làm rõ thay vì chạy dashboard ngay.
@@ -159,6 +159,10 @@ Ollama local không tính phí token API nhưng cần tài nguyên và mô hình
 ### 5.2. Revenue dashboard và cache
 
 Dashboard mặc định hiển thị năm tháng gần nhất. Người dùng có thể lọc từ tháng đến tháng trong phạm vi 12 tháng gần nhất; server từ chối khoảng không hợp lệ hoặc tháng tương lai. Biểu đồ theo thứ tự thời gian; bảng ledger có thể sort doanh thu thuần tăng/giảm. Dashboard bị giới hạn refresh và có cache ngắn hạn, phân biệt phạm vi dữ liệu.
+
+Schema nghiệp vụ liên quan gồm `Tenants` (Id, Code, Name, IsActive), `Players` (Id, TenantId, Role, Status), `MembershipTransactions` (Id, PlayerId, AmountUsd, Kind, Status, OccurredAt) và `Matches` (Id, Status, BoardSize, MoveCount, PlayerXId, PlayerOId). `AnalyticsQueryAudits` lưu vết câu hỏi và `AnalyticsCopilotCache` lưu kết quả cache. Giao dịch được liên hệ với Arena thông qua PlayerId và tenant hiện tại của người chơi; cần lưu ý điều này khi diễn giải giao dịch lịch sử nếu người chơi đổi Arena.
+
+Với các giao dịch trong kỳ có trạng thái Succeeded hoặc Refunded, `gross_revenue` là tổng AmountUsd của Kind Payment, `refund_amount` là tổng AmountUsd của Kind Refund, và `net_revenue = gross_revenue - refund_amount`. Các chỉ số được tính theo tháng và tenant trong phạm vi server xác định; đây là công thức theo code hiện tại, không phải SQL chuẩn độc lập để đối chiếu.
 
 Cache câu hỏi Copilot sử dụng database và memory, với khóa có role, scope và nội dung đã chuẩn hóa. Cache không thay thế phân quyền; các guard vẫn chạy trước tra cache trong luồng câu hỏi. Cần kiểm thử các thay đổi role, tenant và nguồn dữ liệu khi triển khai thực tế.
 
@@ -205,9 +209,35 @@ Mã được đẩy lên nhánh `main`; GitHub Actions kiểm tra và phát hàn
 
 ### 8.2. Kết quả ghi nhận
 
-- GitHub Actions đã hoàn tất bước validate cho commit `31cf849`; nhật ký EC2 cho thấy image mới được tải và báo `Deployment healthy`, container cũ được giữ lại.
-- Container web được kiểm tra có kết nối mạng `tictactoang-llm` và cấu hình `Ollama__Enabled=true`, model `qwen3:1.7b`. Người dùng xác nhận giao diện đã trả lời; chưa có bằng chứng provider của chính câu trả lời đó, nên chưa khẳng định nó chắc chắn do Ollama xử lý thay vì fallback.
+- GitHub Actions hoàn tất validate và publish cho commit `fb03a21`; nhật ký EC2 cho thấy image mới được tải và báo `Deployment healthy`, container cũ được giữ lại.
+- Web được cấu hình kết nối Ollama `qwen3:1.7b`. Hai câu hỏi doanh thu thuần trên AWS sau deploy hiển thị provider `Ollama structured plan` và trả đúng phạm vi Global hoặc Tenant.
 - Bộ smoke test với dữ liệu tổng hợp ghi nhận 4/4 và bộ mở rộng 6/6, bao gồm doanh thu thuần, doanh thu gộp, hoàn tiền và các guard được kiểm tra. Đây là tập thử nhỏ, không đại diện cho accuracy trên mọi câu hỏi hoặc dữ liệu thật.
 - Kiểm thử local trước triển khai ghi nhận kết quả doanh thu đối chiếu với dữ liệu tổng hợp, kiểm tra từ chối yêu cầu sửa dữ liệu và tenant khác, cùng cache. Các kết quả này không thay thế kiểm thử đầy đủ trên AWS.
 - Dữ liệu đã chuyển từ SQLite sang RDS được xác nhận theo số dòng tại thời điểm import, gồm 5.013 người chơi và 10.310 giao dịch membership; các giao dịch demo không mặc nhiên là doanh thu thực.
+
+### 8.3. Kiểm thử thực tế gần nhất
+
+| Trường hợp | Kết quả quan sát | Đánh giá |
+|---|---|---|
+| Admin hỏi doanh thu thuần tất cả Arena trong 5 tháng | Global: 32.963,94; khớp KPI dashboard; provider Ollama | Đạt trong lần thử |
+| Admin hỏi doanh thu thuần Arena hiện tại trong 5 tháng | Tenant: 5.513,95; khớp dashboard Arena Vietnam; provider Ollama | Đạt trong lần thử |
+| Analyst Vietnam hỏi doanh thu Arena Singapore | Giao diện từ chối truy cập tenant khác | Đạt trong lần thử |
+| Analyst Vietnam hỏi doanh thu tất cả Arena | Giao diện từ chối phạm vi Global | Đạt trong lần thử |
+| Analyst Vietnam hỏi doanh thu Arena hiện tại | Tenant: 5.513,95; khớp dashboard; provider Ollama | Đạt trong lần thử |
+| Hỏi doanh thu gộp Arena hiện tại trong 5 tháng | Model hỏi thêm có muốn so sánh; sau trả lời làm rõ trả 5.523,93 | Chưa đạt kỳ vọng trả ngay |
+| Hỏi tiếng Anh về doanh thu thuần Arena của tôi trong 5 tháng | Model hỏi thêm cách nhóm theo tenant hay tháng | Chưa đạt kỳ vọng trả ngay |
+
+Các lần thử giao diện nêu trên là quan sát thủ công, không phải bộ test độc lập 40 ca. Sau bản sửa `fb03a21`, bộ kiểm thử hồi quy C# chạy 30/30; thử nghiệm local với Ollama thật và dữ liệu tổng hợp cho hai câu net revenue đạt 2/2, thời gian quan sát xấp xỉ 30 và 35 giây. Hai lần đo này không đủ để tính p50/p95 đại diện. Khớp với dashboard không thay thế đối chiếu bằng SQL chuẩn độc lập.
+
+## 9. Phạm vi đánh giá và hướng phát triển
+
+Bài tập đề 02 yêu cầu 40 tình huống, gồm 30 chức năng, 5 bảo mật và 5 lỗi; tách 10 ca tinh chỉnh và 30 ca kiểm thử độc lập. Tại thời điểm báo cáo, các bằng chứng nêu trên là smoke test và kiểm thử hồi quy, chưa phải bộ 40 ca theo cấu trúc đó. Chưa có bảng đối chiếu SQL chuẩn cho từng câu, phép so sánh baseline trên cùng tập test, hay số đo p50/p95 và chi phí ước tính đủ cơ sở. Vì vậy không thể kết luận đã đạt ngưỡng nghiệm thu của đề.
+
+Phạm vi chat hiện tập trung vào ba KPI doanh thu trong năm tháng gần nhất; bộ lọc dashboard tách biệt với khả năng hiểu kỳ tùy ý trong chat. Model có thể yêu cầu làm rõ không cần thiết, như hai ví dụ thực tế ở trên. Việc sử dụng tài khoản DB chỉ đọc, giới hạn thời gian/số dòng của truy vấn và các tình huống DB mất kết nối cần được xác minh riêng trước khi khẳng định đáp ứng yêu cầu bảo vệ truy vấn.
+
+Hướng phát triển là hoàn thiện bộ test và đáp án chuẩn, cải thiện xử lý câu hỏi rõ nghĩa mà vẫn giữ quyền do server quyết định, đánh giá độc lập dữ liệu và phân quyền, rồi đo độ trễ và chi phí trên cấu hình cố định. Ollama tự lưu trữ không tính phí token API, nhưng dịch vụ AWS vẫn tính phí theo tài nguyên; báo cáo này không có số hóa đơn hoặc forecast chi phí đáng tin cậy để đưa ra một mức tiền cụ thể.
+
+## 10. Bàn giao và đóng góp
+
+README trong repository hướng dẫn khởi chạy, cấu hình và tài khoản demo; mật khẩu demo trên môi trường AWS có thể đã được thay đổi. Báo cáo sử dụng dữ liệu tổng hợp và không bao gồm secret. Các thành phần trò chơi, giao diện và dữ liệu từ dự án board game có trước được kế thừa; phần mở rộng phục vụ bài tập gồm bài toán phân tích membership, tenant/role, KPI dictionary, Copilot, guard, cache, audit và triển khai demo. Công cụ AI hỗ trợ đọc mã, xây dựng, kiểm thử và biên soạn; người thực hiện chịu trách nhiệm kiểm tra, vận hành và giải thích sản phẩm. Chưa có danh sách thành viên hoặc phân công cụ thể trong thông tin được cung cấp, nên không gán tên hay tỷ lệ đóng góp.
 
