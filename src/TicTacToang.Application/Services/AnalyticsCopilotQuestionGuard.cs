@@ -58,10 +58,13 @@ public sealed class AnalyticsCopilotQuestionGuard(IApplicationStore store)
         if (namedOtherTenant)
             throw new DomainException("You cannot request data for another named tenant. Use your assigned Arena or an approved global aggregate if your role permits it.");
 
-        var asksGlobal = normalized.Contains("toan he thong") || normalized.Contains("tat ca arena") || normalized.Contains("global") || normalized.Contains("so sanh");
+        var asksGlobal = HasGlobalScope(normalized) || normalized.Contains("so sanh");
         if (!actor.Role.Equals("admin", StringComparison.OrdinalIgnoreCase) && asksGlobal)
             throw new DomainException("Your role can query only your assigned tenant, not all Arenas.");
     }
+
+    internal static bool HasGlobalScope(string normalized) =>
+        Regex.IsMatch(normalized, @"\b(?:toan he thong|tat ca (?:cac )?arena|all (?:the )?arenas?|global)\b");
 
     public static string Normalize(string value) => Regex.Replace(value.Trim().ToLowerInvariant().Normalize(NormalizationForm.FormD)
         .Where(character => CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark)

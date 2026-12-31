@@ -16,6 +16,8 @@ using System.Net;
 using System.Text.Json;
 using System.Diagnostics;
 
+if (args.Contains("--ollama-arena-eval", StringComparer.OrdinalIgnoreCase))
+    return await RunOllamaArenaEvaluationAsync(args);
 if (args.Contains("--ollama-eval-extended", StringComparer.OrdinalIgnoreCase))
     return await RunOllamaEvaluationAsync(extended: true, args);
 if (args.Contains("--ollama-eval", StringComparer.OrdinalIgnoreCase))
@@ -48,6 +50,7 @@ var specs = new (string Name, Action Execute)[]
     ("conflicting explicit scope requires clarification", AnalyticsRejectsConflictingScope),
     ("model clarification remains a clarification", AnalyticsPreservesModelClarification),
     ("conditional reviewer turns risky plan into clarification", ConditionalReviewerRequiresClarification),
+    ("explicit Arena scopes respect authorization and avoid unnecessary review", AnalyticsExplicitArenaScopes),
     ("session tokens are revoked after password, role, and account status changes", SessionTokensAreRevoked),
     ("missing login and registration fields are rejected", AuthenticationRejectsMissingFields),
     ("application action limiter rejects excess requests", ApplicationActionLimiterRejectsExcessRequests),
@@ -528,6 +531,51 @@ static void AnalyticsRejectsUnsupportedTime()
     Assert(!supported.NeedsClarification && interpreter.CallCount == 1, "The supported five-month period must still work.");
 }
 
+static async Task<int> RunOllamaArenaEvaluationAsync(string[] args)
+{
+    var endpoint = args.FirstOrDefault(value => value.StartsWith("--ollama-endpoint=", StringComparison.OrdinalIgnoreCase))?["--ollama-endpoint=".Length..] ?? "http://127.0.0.1:11434";
+    var store = new MemoryStore();
+    store.Tenants.AddRange(TenantCatalog.DefaultTenants);
+    var admin = Player("real-ollama-admin");
+    admin.Role = PlayerRole.Admin;
+    admin.TenantId = TenantCatalog.ArenaVietnamId;
+    var other = Player("real-ollama-other");
+    other.TenantId = TenantCatalog.ArenaSingaporeId;
+    store.Players.AddRange([admin, other]);
+    var now = DateTimeOffset.UtcNow;
+    store.MembershipTransactions.AddRange([
+        new MembershipTransaction(Guid.NewGuid(), admin.Id, 10m, MembershipTransactionKind.Payment, MembershipTransactionStatus.Succeeded, "test", now, "one"),
+        new MembershipTransaction(Guid.NewGuid(), other.Id, 20m, MembershipTransactionKind.Payment, MembershipTransactionStatus.Succeeded, "test", now, "two")
+    ]);
+    var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Ollama:Model"] = "qwen3:1.7b" }).Build();
+    using var http = new HttpClient { BaseAddress = new Uri(endpoint), Timeout = TimeSpan.FromSeconds(45) };
+    var interpreter = new OllamaAnalyticsPlanInterpreter(http, config, NullLogger<OllamaAnalyticsPlanInterpreter>.Instance);
+    var reviewer = new OllamaAnalyticsPlanReviewer(http, config, NullLogger<OllamaAnalyticsPlanReviewer>.Instance);
+    var dictionary = new KpiDictionaryService();
+    var view = new PlayerView(admin.Id, admin.Name, admin.Username, admin.Email, admin.Country, "admin", true, false, null, "",
+        TenantCatalog.ArenaVietnamId, "arena-vietnam", "Arena Vietnam");
+    var cases = new[] {
+        (Id: "current", Question: "Cho tôi xem doanh thu thuần của Arena hiện tại trong 5 tháng gần nhất.", Scope: "Tenant", Value: 10m),
+        (Id: "all", Question: "Cho tôi xem tổng doanh thu thuần của tất cả Arena trong 5 tháng gần nhất.", Scope: "Global", Value: 30m)
+    };
+    var passed = 0;
+    foreach (var item in cases)
+    {
+        var conversation = new AnalyticsConversationService(new AnalyticsCopilotService(store, dictionary), dictionary,
+            new AnalyticsCopilotQuestionGuard(store), interpreter, reviewer: reviewer, reviewPolicy: new AnalyticsPlanReviewPolicy());
+        var watch = Stopwatch.StartNew();
+        var result = await conversation.AskAsync(view, item.Question);
+        var amount = result.Dashboard?.RevenueByArena.Sum(point => point.NetRevenue);
+        var ok = !result.NeedsClarification && result.Plan.Scope == item.Scope && amount == item.Value && result.Provider == "Ollama structured plan";
+        if (ok) passed++;
+        Console.WriteLine(JsonSerializer.Serialize(new { item.Id, expected_scope = item.Scope, actual_scope = result.Plan.Scope,
+            expected_value = item.Value, actual_value = amount, result.Provider, result.NeedsClarification, result.Plan.Intent,
+            result.Plan.ClarificationQuestion, result.Message, elapsed_ms = watch.ElapsedMilliseconds, passed = ok }));
+    }
+    Console.WriteLine(JsonSerializer.Serialize(new { summary = "real Ollama with synthetic data", passed, total = cases.Length }));
+    return passed == cases.Length ? 0 : 1;
+}
+
 static void OllamaPlanFlowsThroughAnalytics()
 {
     var store = new MemoryStore();
@@ -667,6 +715,58 @@ static void ConditionalReviewerRequiresClarification()
     Assert(result.NeedsClarification && result.Dashboard is null, "A reviewer rejection must not query revenue data.");
 }
 
+static void AnalyticsExplicitArenaScopes()
+{
+    var store = new MemoryStore();
+    store.Tenants.AddRange(TenantCatalog.DefaultTenants);
+    var admin = Player("scope-explicit-admin");
+    admin.Role = PlayerRole.Admin;
+    admin.TenantId = TenantCatalog.ArenaVietnamId;
+    var analyst = Player("scope-explicit-analyst");
+    analyst.Role = PlayerRole.Analyst;
+    analyst.TenantId = TenantCatalog.ArenaVietnamId;
+    var other = Player("scope-explicit-other");
+    other.TenantId = TenantCatalog.ArenaSingaporeId;
+    store.Players.AddRange([admin, analyst, other]);
+    var now = DateTimeOffset.UtcNow;
+    store.MembershipTransactions.AddRange([
+        new MembershipTransaction(Guid.NewGuid(), admin.Id, 10m, MembershipTransactionKind.Payment, MembershipTransactionStatus.Succeeded, "test", now, "one"),
+        new MembershipTransaction(Guid.NewGuid(), other.Id, 20m, MembershipTransactionKind.Payment, MembershipTransactionStatus.Succeeded, "test", now, "two")
+    ]);
+    var dictionary = new KpiDictionaryService();
+    var interpreter = new FixedAnalyticsPlanInterpreter(new AnalyticsStructuredPlan("query", "net_revenue", "Tenant", "last_5_months", "month", "line", false, ""));
+    var reviewer = new FixedAnalyticsPlanReviewer(new AnalyticsPlanReview(false, "Unnecessary clarification"));
+    var conversation = new AnalyticsConversationService(new AnalyticsCopilotService(store, dictionary), dictionary,
+        new AnalyticsCopilotQuestionGuard(store), interpreter, reviewer: reviewer, reviewPolicy: new AnalyticsPlanReviewPolicy());
+    var adminView = new PlayerView(admin.Id, admin.Name, admin.Username, admin.Email, admin.Country, "admin", true, false, null, "",
+        TenantCatalog.ArenaVietnamId, "arena-vietnam", "Arena Vietnam");
+    var analystView = new PlayerView(analyst.Id, analyst.Name, analyst.Username, analyst.Email, analyst.Country, "analyst", true, false, null, "",
+        TenantCatalog.ArenaVietnamId, "arena-vietnam", "Arena Vietnam");
+
+    var tenant = conversation.AskAsync(adminView, "Cho tôi xem doanh thu thuần của Arena hiện tại trong 5 tháng gần nhất.").GetAwaiter().GetResult();
+    Assert(!tenant.NeedsClarification && tenant.Dashboard?.Scope == "Tenant" && tenant.Dashboard.RevenueByArena.Sum(p => p.NetRevenue) == 10m,
+        "An explicit current Arena question must return only the actor's tenant.");
+    var global = conversation.AskAsync(adminView, "Cho tôi xem tổng doanh thu thuần của tất cả Arena trong 5 tháng gần nhất.").GetAwaiter().GetResult();
+    Assert(!global.NeedsClarification && global.Dashboard?.Scope == "Global" && global.Dashboard.RevenueByArena.Sum(p => p.NetRevenue) == 30m,
+        "An explicitly global question must correct a mistaken tenant plan for an authorized admin.");
+    Assert(reviewer.CallCount == 0, "Simple explicit Arena queries must not trigger a reviewer.");
+
+    var uncertain = new FixedAnalyticsPlanInterpreter(new AnalyticsStructuredPlan("clarification", "net_revenue", "Tenant", "last_5_months", "month", "line", true, "Which Arena?"));
+    var uncertainConversation = new AnalyticsConversationService(new AnalyticsCopilotService(store, dictionary), dictionary,
+        new AnalyticsCopilotQuestionGuard(store), uncertain, reviewer: reviewer, reviewPolicy: new AnalyticsPlanReviewPolicy());
+    var resolved = uncertainConversation.AskAsync(adminView, "Cho tôi xem tổng doanh thu thuần của tất cả Arena trong 5 tháng gần nhất.").GetAwaiter().GetResult();
+    Assert(!resolved.NeedsClarification && resolved.Dashboard?.Scope == "Global" && resolved.Dashboard.RevenueByArena.Sum(p => p.NetRevenue) == 30m,
+        "A fully specified, authorized question must resolve an unnecessary model clarification.");
+
+    var calls = interpreter.CallCount;
+    foreach (var question in new[] { "Doanh thu thuần của tất cả các Arena", "Net revenue for all arenas" })
+    {
+        try { conversation.AskAsync(analystView, question).GetAwaiter().GetResult(); throw new Exception("Global access was not rejected."); }
+        catch (DomainException) { }
+    }
+    Assert(interpreter.CallCount == calls, "Unauthorized global requests must be blocked before the model.");
+}
+
 static void SessionTokensAreRevoked()
 {
     var store = new MemoryStore();
@@ -804,7 +904,12 @@ sealed class CountingInterpreter(IAnalyticsPlanInterpreter inner) : IAnalyticsPl
 
 sealed class FixedAnalyticsPlanInterpreter(AnalyticsStructuredPlan plan) : IAnalyticsPlanInterpreter
 {
-    public Task<AnalyticsStructuredPlan?> TryPlanAsync(AnalyticsPlanPrompt prompt, CancellationToken cancellationToken = default) => Task.FromResult<AnalyticsStructuredPlan?>(plan);
+    public int CallCount { get; private set; }
+    public Task<AnalyticsStructuredPlan?> TryPlanAsync(AnalyticsPlanPrompt prompt, CancellationToken cancellationToken = default)
+    {
+        CallCount++;
+        return Task.FromResult<AnalyticsStructuredPlan?>(plan);
+    }
 }
 
 sealed class FixedAnalyticsPlanReviewer(AnalyticsPlanReview review) : IAnalyticsPlanReviewer

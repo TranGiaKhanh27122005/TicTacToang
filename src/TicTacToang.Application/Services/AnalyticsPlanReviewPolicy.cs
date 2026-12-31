@@ -10,7 +10,7 @@ public sealed class AnalyticsPlanReviewPolicy
         if (plan.NeedsClarification || string.IsNullOrWhiteSpace(plan.Scope)) return false;
 
         var normalized = AnalyticsCopilotQuestionGuard.Normalize(question);
-        var asksComparison = normalized.Contains("so sanh") || normalized.Contains("compare") || normalized.Contains("arena");
+        var asksComparison = normalized.Contains("so sanh") || normalized.Contains("compare");
         var asksForecast = normalized.Contains("du doan") || normalized.Contains("forecast") || normalized.Contains("xu huong") || normalized.Contains("trend");
         var invalidShape = plan.Intent is not ("query" or "clarification") ||
             plan.Scope is not ("Tenant" or "Global") ||
@@ -19,6 +19,6 @@ public sealed class AnalyticsPlanReviewPolicy
         var comparisonMismatch = asksComparison && plan.GroupBy is not ("tenant" or "month_and_tenant");
         var forecastMismatch = asksForecast && plan.Chart != "line";
 
-        return invalidShape || plan.Scope == "Global" || asksComparison || asksForecast || comparisonMismatch || forecastMismatch;
+        return invalidShape || asksComparison || asksForecast || comparisonMismatch || forecastMismatch;
     }
 }

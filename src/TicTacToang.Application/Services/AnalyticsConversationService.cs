@@ -93,6 +93,12 @@ public sealed class AnalyticsConversationService(
                 return result;
             }
             var explicitScopes = FindExplicitScopes(question);
+            if (explicitScopes.Count == 1 && explicitKpis.Count == 1 && plan.KpiId == "net_revenue" &&
+                IsUnambiguousNetRevenueQuestion(normalized) &&
+                dictionary.Validate(actor, new AnalyticsPlanValidationRequest(plan.KpiId, explicitScopes[0])).Allowed)
+            {
+                plan = plan with { Scope = explicitScopes[0], Intent = "query", NeedsClarification = false, ClarificationQuestion = "" };
+            }
             if (explicitScopes.Count > 1 || (explicitScopes.Count == 1 && !string.IsNullOrWhiteSpace(plan.Scope) &&
                 !explicitScopes.Contains(plan.Scope, StringComparer.OrdinalIgnoreCase)))
             {
@@ -203,9 +209,10 @@ public sealed class AnalyticsConversationService(
         var normalized = NormalizeQuestion(question);
         var kpi = normalized.Contains("hoan tien") || normalized.Contains("refund") ? "refund_amount"
             : normalized.Contains("gop") || normalized.Contains("gross") ? "gross_revenue" : "net_revenue";
-        var asksGlobal = normalized.Contains("toan he thong") || normalized.Contains("tat ca arena") || normalized.Contains("so sanh") || normalized.Contains("global");
+        var asksGlobal = AnalyticsCopilotQuestionGuard.HasGlobalScope(normalized) || normalized.Contains("so sanh");
+        var asksTenant = FindExplicitScopes(question).Contains("Tenant");
         var role = actor.Role.ToLowerInvariant();
-        var scope = asksGlobal ? "Global" : role == "admin" ? "" : "Tenant";
+        var scope = asksGlobal ? "Global" : asksTenant || role != "admin" ? "Tenant" : "";
         var needsClarification = role == "admin" && string.IsNullOrWhiteSpace(scope);
         return new AnalyticsStructuredPlan(needsClarification ? "clarification" : "query", kpi, scope, "last_5_months",
             asksGlobal ? "month_and_tenant" : "month", asksGlobal ? "bar" : "line", needsClarification,
@@ -275,7 +282,7 @@ public sealed class AnalyticsConversationService(
     private static string BuildCacheKey(PlayerView actor, string normalizedQuestion, DateTimeOffset now)
     {
         var scope = actor.Role.Equals("admin", StringComparison.OrdinalIgnoreCase) ? "global" : actor.TenantId.ToString("N");
-        var raw = $"analytics-copilot:v5:{actor.Role.ToLowerInvariant()}:{scope}:{now:yyyy-MM}:{normalizedQuestion}";
+        var raw = $"analytics-copilot:v6:{actor.Role.ToLowerInvariant()}:{scope}:{now:yyyy-MM}:{normalizedQuestion}";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
     }
 
@@ -297,6 +304,9 @@ public sealed class AnalyticsConversationService(
     }
 
     private static string NormalizeQuestion(string value) => AnalyticsCopilotQuestionGuard.Normalize(value);
+
+    private static bool IsUnambiguousNetRevenueQuestion(string normalized) => Regex.IsMatch(normalized,
+        @"^(?:cho toi xem\s+)?(?:tong\s+)?doanh thu thuan cua (?:tat ca (?:cac )?arena|arena hien tai) trong 5 thang gan nhat[?.!\s]*$");
 
     private static bool HasUnsupportedMetricRequest(string question)
     {
@@ -333,7 +343,7 @@ public sealed class AnalyticsConversationService(
         var normalized = NormalizeQuestion(question);
         var result = new List<string>();
         if (normalized.Contains("arena hien tai") || normalized.Contains("arena cua toi") || normalized.Contains("current arena") || normalized.Contains("my arena")) result.Add("Tenant");
-        if (normalized.Contains("toan he thong") || normalized.Contains("tat ca arena") || normalized.Contains("all arenas") || normalized.Contains("global")) result.Add("Global");
+        if (AnalyticsCopilotQuestionGuard.HasGlobalScope(normalized)) result.Add("Global");
         return result;
     }
 
