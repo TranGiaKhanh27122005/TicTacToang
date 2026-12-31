@@ -36,7 +36,7 @@ else if (_dashboard is not null && Session.Player is not null)
         <section class="copilot-chat" aria-label="Analytics Copilot chat">
             <h2>Ask Analytics Copilot</h2><p>Hỏi về doanh thu gộp, hoàn tiền hoặc doanh thu thuần trong 5 tháng gần nhất.</p>
             <form class="copilot-chat-form" @onsubmit="AskAsync" @onsubmit:preventDefault="true"><input @bind="_question" maxlength="500" placeholder="Ví dụ: So sánh doanh thu thuần của toàn hệ thống" aria-label="Analytics question" /><button type="submit" disabled="@_asking">@(_asking ? "Thinking..." : "Ask")</button></form>
-            @if (_answer is not null){<div class="copilot-chat-result">@_answer.Message</div><p class="copilot-plan">Plan: KPI @_answer.Plan.KpiId | Scope @_answer.Plan.Scope | Chart @_answer.Plan.Chart | @_answer.Provider@(_answer.FromCache ? " | cache hit" : "")</p>}
+            @if (_answer is not null){<div class="copilot-chat-result">@_answer.Message</div><p class="copilot-plan">Plan: KPI @_answer.Plan.KpiId | Scope @_answer.Plan.Scope | Time @_answer.Plan.TimeRange | Group @_answer.Plan.GroupBy | Chart @_answer.Plan.Chart | @_answer.Provider@(_answer.FromCache ? " | cache hit" : "")</p>}
         </section>
         <section class="copilot-summary">
             <article><span>Net revenue</span><strong>@_dashboard.RevenueByArena.Sum(point => point.NetRevenue).ToString("C")</strong></article>
@@ -46,6 +46,7 @@ else if (_dashboard is not null && Session.Player is not null)
         <section class="revenue-controls" aria-label="Revenue filters and sorting">
             <label>From month<select @bind="_fromMonth">@foreach(var month in RevenueMonths){<option value="@month">@month</option>}</select></label>
             <label>To month<select @bind="_toMonth">@foreach(var month in RevenueMonths){<option value="@month">@month</option>}</select></label>
+            <label>Chart<select @bind="_chartSelection"><option value="auto">Automatic</option><option value="line">Net revenue: line</option><option value="bar">Net revenue: bars</option><option value="doughnut">Gross payments: share</option><option value="table">Table only</option></select></label>
             <label>Table sort<select @bind="_sortOrder"><option value="net-desc">Net revenue: high to low</option><option value="net-asc">Net revenue: low to high</option></select></label>
             <button type="button" @onclick="ApplyRevenueFilterAsync" disabled="@_filtering">@(_filtering ? "Applying..." : "Apply")</button>
             <button class="filter-reset" type="button" @onclick="ResetRevenueFilterAsync" disabled="@_filtering">Last 5 months</button>
@@ -54,9 +55,9 @@ else if (_dashboard is not null && Session.Player is not null)
         {
             <section class="copilot-chart-panel" aria-label="Revenue chart"><canvas id="revenue-chart"></canvas></section>
         }
-        <section class="copilot-table-panel"><div class="copilot-table-heading"><div><h2>Five-month ledger</h2><p>@(_dashboard.Scope == "Global" ? "All active Arenas" : Session.Player.TenantName)</p></div></div>
+        <section class="copilot-table-panel"><div class="copilot-table-heading"><div><h2>Revenue ledger</h2><p>@(_dashboard.Scope == "Global" ? "All active Arenas" : Session.Player.TenantName)</p></div></div>
             @if (_dashboard.RevenueByArena.Count == 0){<p class="copilot-empty">No membership transactions were found for this scope.</p>}
-            else {<table class="copilot-table"><thead><tr><th>Month</th><th>Arena</th><th>Payments</th><th>Refunds</th><th>Net revenue</th><th>Paying members</th></tr></thead><tbody>@foreach(var point in SortedRevenuePoints){<tr><td>@point.Month</td><td>@point.TenantName</td><td>@point.GrossRevenue.ToString("C")</td><td>@point.Refunds.ToString("C")</td><td class="net">@point.NetRevenue.ToString("C")</td><td>@point.PayingMembers</td></tr>}</tbody></table>}
+            else {<table class="copilot-table"><thead><tr><th>Month</th><th>Arena</th><th>Payments</th><th>Refunds</th><th>Net revenue</th><th>Paying members</th><th>Data</th></tr></thead><tbody>@foreach(var point in SortedRevenuePoints){<tr><td>@point.Month</td><td>@point.TenantName</td><td>@point.GrossRevenue.ToString("C")</td><td>@point.Refunds.ToString("C")</td><td class="net">@point.NetRevenue.ToString("C")</td><td>@point.PayingMembers</td><td>@(point.TransactionCount is null ? "Unknown" : point.TransactionCount == 0 ? "No transactions" : "Available")</td></tr>}</tbody></table>}
         </section>
         @if (_siteActivity is not null)
         {
@@ -84,9 +85,10 @@ else if (_dashboard is not null && Session.Player is not null)
     private string _fromMonth = DateTime.UtcNow.AddMonths(-4).ToString("yyyy-MM");
     private string _toMonth = DateTime.UtcNow.ToString("yyyy-MM");
     private string _sortOrder = "net-desc";
+    private string _chartSelection = "auto";
     private string _activityMonth = DateTime.UtcNow.ToString("yyyy-MM");
     private IReadOnlyList<string> ActivityMonths => Enumerable.Range(0, 12).Select(offset => DateTime.UtcNow.AddMonths(-offset).ToString("yyyy-MM")).ToList();
-    private string RevenueChartKind => _answer?.Plan.Chart is "line" or "bar" or "table"
+    private string RevenueChartKind => _chartSelection != "auto" ? _chartSelection : _answer?.Plan.Chart is "line" or "bar" or "table"
         ? _answer.Plan.Chart
         : _dashboard?.Scope == "Global" ? "bar" : "line";
     private IReadOnlyList<string> RevenueMonths => Enumerable.Range(0, 12).Select(offset => DateTime.UtcNow.AddMonths(-offset).ToString("yyyy-MM")).Order().ToList();

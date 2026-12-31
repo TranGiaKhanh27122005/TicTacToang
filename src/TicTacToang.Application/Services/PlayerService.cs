@@ -54,6 +54,9 @@ public sealed class PlayerService(IApplicationStore store, IPasswordService pass
 
     public async Task<PlayerView> RegisterAsync(RegisterRequest input)
     {
+        if (string.IsNullOrWhiteSpace(input.Name) || string.IsNullOrWhiteSpace(input.Username) ||
+            string.IsNullOrWhiteSpace(input.Email) || string.IsNullOrWhiteSpace(input.Password) || string.IsNullOrWhiteSpace(input.Country))
+            throw new DomainException("All registration fields are required.");
         _actionLimiter.Require("registration", $"{input.Username.Trim().ToLowerInvariant()}:{input.Email.Trim().ToLowerInvariant()}", 3, TimeSpan.FromMinutes(15));
         ValidateIdentity(input.Name, input.Username, input.Email, input.Password, input.Country);
         if (store.Players.Any(player => player.Username.Equals(input.Username, StringComparison.OrdinalIgnoreCase)
@@ -78,6 +81,9 @@ public sealed class PlayerService(IApplicationStore store, IPasswordService pass
 
     public async Task<AuthResult> LoginAsync(LoginRequest input)
     {
+        if (string.IsNullOrWhiteSpace(input.UsernameOrEmail) || string.IsNullOrEmpty(input.Password) ||
+            input.UsernameOrEmail.Length > 254 || input.Password.Length > 128)
+            throw new DomainException("Username/email or password is incorrect.");
         _actionLimiter.Require("login", input.UsernameOrEmail.Trim().ToLowerInvariant(), 5, TimeSpan.FromMinutes(1));
         var player = store.Players.FirstOrDefault(candidate =>
             candidate.Username.Equals(input.UsernameOrEmail, StringComparison.OrdinalIgnoreCase) ||

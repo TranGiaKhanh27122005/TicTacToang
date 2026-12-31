@@ -82,7 +82,7 @@ public sealed class AnalyticsCopilotService(IApplicationStore store, KpiDictiona
                 var payments = inMonth.Where(transaction => transaction.Kind == MembershipTransactionKind.Payment).Sum(transaction => transaction.AmountUsd);
                 var refunds = inMonth.Where(transaction => transaction.Kind == MembershipTransactionKind.Refund).Sum(transaction => transaction.AmountUsd);
                 points.Add(new ArenaRevenuePoint(month.ToString("yyyy-MM"), tenantId, tenantNames.GetValueOrDefault(tenantId, "Unknown Arena"),
-                    payments, refunds, payments - refunds, inMonth.Where(transaction => transaction.Kind == MembershipTransactionKind.Payment).Select(transaction => transaction.PlayerId).Distinct().Count()));
+                    payments, refunds, payments - refunds, inMonth.Where(transaction => transaction.Kind == MembershipTransactionKind.Payment).Select(transaction => transaction.PlayerId).Distinct().Count(), inMonth.Count));
             }
         }
 
@@ -113,11 +113,14 @@ public sealed class AnalyticsCopilotService(IApplicationStore store, KpiDictiona
         var role = Enum.TryParse<PlayerRole>(actor.Role, true, out var parsed) ? parsed : PlayerRole.Player;
         var effectiveScope = string.IsNullOrWhiteSpace(requestedScope)
             ? role == PlayerRole.Admin ? "Global" : "Tenant"
-            : requestedScope;
+            : requestedScope.Trim();
+        if (!effectiveScope.Equals("Tenant", StringComparison.OrdinalIgnoreCase) &&
+            !effectiveScope.Equals("Global", StringComparison.OrdinalIgnoreCase))
+            throw new DomainException("Revenue analytics supports Tenant or Global scope only.");
         var validation = dictionary.Validate(actor, new AnalyticsPlanValidationRequest("net_revenue", effectiveScope));
         if (!validation.Allowed)
             throw new DomainException("Your role is not allowed to view the Analytics Copilot revenue dashboard.");
-        return effectiveScope;
+        return validation.EffectiveScope!;
     }
 
     private bool TryConsumeRefresh(Guid playerId, DateTimeOffset now, out int retryAfter)

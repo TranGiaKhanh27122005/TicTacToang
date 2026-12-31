@@ -4,6 +4,7 @@ namespace TicTacToang.Application.Abstractions;
 
 public interface IAnalyticsPlanInterpreter
 {
+    string ProviderName => "LLM structured plan";
     Task<AnalyticsStructuredPlan?> TryPlanAsync(AnalyticsPlanPrompt prompt, CancellationToken cancellationToken = default);
 }
 

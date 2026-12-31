@@ -43,16 +43,37 @@ public sealed class AnalyticsConversationService(
                 throw new DomainException("Analytics question must contain 1 to 500 characters.");
             if (!dictionary.GetAvailable(actor).Any(kpi => SupportedKpis.Contains(kpi.Id, StringComparer.OrdinalIgnoreCase)))
                 throw new DomainException("Your role is not allowed to use the Analytics Copilot.");
-            if (_pending.ContainsKey(actor.Id)) guard.EnsureClarificationAnswerAllowed(actor, question);
+            var isClarification = _pending.ContainsKey(actor.Id);
+            if (isClarification) guard.EnsureClarificationAnswerAllowed(actor, question);
             else guard.EnsureAllowed(actor, question);
 
             var now = DateTimeOffset.UtcNow;
             if (!TryConsumeQuestion(actor.Id, now, out var retryAfter))
                 throw new AnalyticsQuestionRateLimitException(retryAfter);
 
+            if (HasUnsupportedMetricRequest(question))
+            {
+                var unsupported = new AnalyticsStructuredPlan("clarification", "", "", "last_5_months", "month", "table", true, "");
+                var result = new AnalyticsCopilotQuestionResult(true,
+                    "Copilot này hiện chỉ hỗ trợ số tiền doanh thu gộp, doanh thu thuần và hoàn tiền; chưa hỗ trợ dự báo hoặc đếm thành viên/giao dịch.",
+                    unsupported, null, provider, false);
+                await RecordAuditAsync(actor, questionHash, unsupported, provider, "Clarification", false, null, started, cancellationToken);
+                return result;
+            }
+
+            if (HasUnsupportedTimeRequest(question))
+            {
+                var unsupported = new AnalyticsStructuredPlan("clarification", "", "", "last_5_months", "month", "table", true, "");
+                var result = new AnalyticsCopilotQuestionResult(true,
+                    "Copilot hiện chỉ hỗ trợ 5 tháng gần nhất. Vui lòng hỏi lại cho khoảng thời gian này, hoặc dùng bộ lọc tháng trên dashboard.",
+                    unsupported, null, provider, false);
+                await RecordAuditAsync(actor, questionHash, unsupported, provider, "Clarification", false, null, started, cancellationToken);
+                return result;
+            }
+
             var normalized = NormalizeQuestion(question);
             var cacheKey = BuildCacheKey(actor, normalized, now);
-            var cached = await ReadCacheAsync(cacheKey, now, cancellationToken);
+            var cached = isClarification ? null : await ReadCacheAsync(cacheKey, now, cancellationToken);
             if (cached is not null)
             {
                 var result = cached with { FromCache = true };
@@ -61,6 +82,27 @@ public sealed class AnalyticsConversationService(
             }
 
             (plan, provider) = await ResolvePlanAsync(actor, question, cancellationToken);
+            var explicitKpis = FindExplicitKpis(question);
+            if (explicitKpis.Count > 1 || (explicitKpis.Count == 1 && !explicitKpis.Contains(plan.KpiId, StringComparer.OrdinalIgnoreCase)))
+            {
+                var rejectedPlan = plan with { NeedsClarification = true, Intent = "clarification" };
+                var result = new AnalyticsCopilotQuestionResult(true,
+                    "Mình chưa xác định chắc chắn chỉ số bạn muốn xem. Vui lòng hỏi lại về một chỉ số: doanh thu thuần, doanh thu gộp hoặc hoàn tiền.",
+                    rejectedPlan, null, provider, false);
+                await RecordAuditAsync(actor, questionHash, rejectedPlan, provider, "Clarification", false, null, started, cancellationToken);
+                return result;
+            }
+            var explicitScopes = FindExplicitScopes(question);
+            if (explicitScopes.Count > 1 || (explicitScopes.Count == 1 && !string.IsNullOrWhiteSpace(plan.Scope) &&
+                !explicitScopes.Contains(plan.Scope, StringComparer.OrdinalIgnoreCase)))
+            {
+                var rejectedPlan = plan with { NeedsClarification = true, Intent = "clarification" };
+                var result = new AnalyticsCopilotQuestionResult(true,
+                    "Mình chưa xác định chắc chắn phạm vi Arena. Vui lòng hỏi lại và nêu rõ Arena hiện tại hoặc toàn hệ thống.",
+                    rejectedPlan, null, provider, false);
+                await RecordAuditAsync(actor, questionHash, rejectedPlan, provider, "Clarification", false, null, started, cancellationToken);
+                return result;
+            }
             if (reviewer is not null && reviewPolicy?.RequiresReview(question, plan) == true)
             {
                 var review = await reviewer.ReviewAsync(new AnalyticsPlanReviewPrompt(question, actor.Role,
@@ -110,7 +152,7 @@ public sealed class AnalyticsConversationService(
 
             var dashboard = dashboards.GetRevenueDashboard(actor, requestedScope: plan.Scope);
             var answer = new AnalyticsCopilotQuestionResult(false, BuildAnswer(plan, dashboard), plan, dashboard, provider, false);
-            await WriteCacheAsync(cacheKey, answer, now.Add(CacheLifetime), cancellationToken);
+            if (!isClarification) await WriteCacheAsync(cacheKey, answer, now.Add(CacheLifetime), cancellationToken);
             await RecordAuditAsync(actor, questionHash, plan, provider, "Answered", false, dashboard, started, cancellationToken);
             return answer;
         }
@@ -153,7 +195,7 @@ public sealed class AnalyticsConversationService(
             .Where(id => SupportedKpis.Contains(id, StringComparer.OrdinalIgnoreCase)).ToList();
         var prompt = new AnalyticsPlanPrompt(question, actor.Role, actor.TenantName, allowedKpis);
         var planned = interpreter is null ? null : await interpreter.TryPlanAsync(prompt, cancellationToken);
-        return planned is null ? (CreateDeterministicPlan(actor, question), "Deterministic parser") : (SanitizePlan(planned), "OpenAI structured plan");
+        return planned is null ? (CreateDeterministicPlan(actor, question), "Deterministic parser") : (SanitizePlan(planned), interpreter!.ProviderName);
     }
 
     private static AnalyticsStructuredPlan CreateDeterministicPlan(PlayerView actor, string question)
@@ -170,15 +212,25 @@ public sealed class AnalyticsConversationService(
             needsClarification ? "Bạn muốn xem Arena hiện tại hay toàn hệ thống?" : "");
     }
 
-    private static AnalyticsStructuredPlan SanitizePlan(AnalyticsStructuredPlan plan) => plan with
+    private static AnalyticsStructuredPlan SanitizePlan(AnalyticsStructuredPlan plan)
     {
-        KpiId = plan.KpiId?.Trim().ToLowerInvariant() ?? "",
-        Scope = plan.Scope?.Trim() ?? "",
-        TimeRange = "last_5_months",
-        GroupBy = string.IsNullOrWhiteSpace(plan.GroupBy) ? "month" : plan.GroupBy,
-        Chart = string.IsNullOrWhiteSpace(plan.Chart) ? "table" : plan.Chart,
-        ClarificationQuestion = plan.ClarificationQuestion?.Trim() ?? ""
-    };
+        var intent = plan.Intent?.Trim().ToLowerInvariant() ?? "";
+        var kpi = plan.KpiId?.Trim().ToLowerInvariant() ?? "";
+        var scope = plan.Scope?.Trim() ?? "";
+        if (scope.Equals("Tenant", StringComparison.OrdinalIgnoreCase)) scope = "Tenant";
+        if (scope.Equals("Global", StringComparison.OrdinalIgnoreCase)) scope = "Global";
+        var time = plan.TimeRange?.Trim().ToLowerInvariant() ?? "";
+        var group = plan.GroupBy?.Trim().ToLowerInvariant() ?? "";
+        var chart = plan.Chart?.Trim().ToLowerInvariant() ?? "";
+        var valid = (intent is "query" or "clarification") && SupportedKpis.Contains(kpi)
+            && (scope.Length == 0 || scope.Equals("Tenant", StringComparison.OrdinalIgnoreCase) || scope.Equals("Global", StringComparison.OrdinalIgnoreCase))
+            && time == "last_5_months" && (group is "month" or "month_and_tenant") && (chart is "line" or "bar" or "table");
+        if (!valid)
+            return new AnalyticsStructuredPlan("clarification", "", "", "last_5_months", "month", "table", true,
+                "Mình chưa thể phân tích yêu cầu này một cách an toàn. Vui lòng hỏi về doanh thu hoặc hoàn tiền trong 5 tháng gần nhất.");
+        return plan with { Intent = intent, KpiId = kpi, Scope = scope, TimeRange = time, GroupBy = group, Chart = chart,
+            NeedsClarification = plan.NeedsClarification || intent == "clarification", ClarificationQuestion = plan.ClarificationQuestion?.Trim() ?? "" };
+    }
 
     private static string? ResolveClarificationScope(string answer)
     {
@@ -190,6 +242,8 @@ public sealed class AnalyticsConversationService(
 
     private static string BuildAnswer(AnalyticsStructuredPlan plan, AnalyticsCopilotRevenueDashboard dashboard)
     {
+        if (dashboard.RevenueByArena.All(point => point.TransactionCount == 0))
+            return $"Không có giao dịch phù hợp trong 5 tháng gần nhất ở phạm vi {dashboard.Scope}.";
         var value = plan.KpiId switch
         {
             "gross_revenue" => dashboard.RevenueByArena.Sum(point => point.GrossRevenue),
@@ -221,7 +275,7 @@ public sealed class AnalyticsConversationService(
     private static string BuildCacheKey(PlayerView actor, string normalizedQuestion, DateTimeOffset now)
     {
         var scope = actor.Role.Equals("admin", StringComparison.OrdinalIgnoreCase) ? "global" : actor.TenantId.ToString("N");
-        var raw = $"analytics-copilot:v1:{actor.Role.ToLowerInvariant()}:{scope}:{now:yyyy-MM}:{normalizedQuestion}";
+        var raw = $"analytics-copilot:v5:{actor.Role.ToLowerInvariant()}:{scope}:{now:yyyy-MM}:{normalizedQuestion}";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
     }
 
@@ -243,6 +297,45 @@ public sealed class AnalyticsConversationService(
     }
 
     private static string NormalizeQuestion(string value) => AnalyticsCopilotQuestionGuard.Normalize(value);
+
+    private static bool HasUnsupportedMetricRequest(string question)
+    {
+        var normalized = NormalizeQuestion(question);
+        if (Regex.IsMatch(normalized, @"\b(?:du bao|du doan|forecast|predict|prediction)\b")) return true;
+        var asksCount = Regex.IsMatch(normalized, @"\b(?:bao nhieu|so luong|tong so|how many|count|number of)\b");
+        var countsEntities = Regex.IsMatch(normalized, @"\b(?:thanh vien|nguoi dung|nguoi choi|giao dich|tai khoan|members?|users?|players?|transactions?|accounts?)\b");
+        return asksCount && countsEntities;
+    }
+
+    private static bool HasUnsupportedTimeRequest(string question)
+    {
+        var normalized = NormalizeQuestion(question);
+        if (Regex.IsMatch(normalized, @"\b(?:19|20)\d{2}\b|\bthang\s+(?:0?[1-9]|1[0-2])\b|\b(?:quy\s*[1-4]|quarter|q[1-4]|today|yesterday|tomorrow|hom nay|hom qua|ngay mai|nam nay|nam truoc|thang nay|thang truoc|this year|last year|this month|last month|this week|last week|tuan nay|tuan truoc|sap toi|tiep theo|ke tiep|next|future)\b"))
+            return true;
+        foreach (Match duration in Regex.Matches(normalized, @"\b(?<number>\d+)\s*(?<unit>thang|months?|years?|nam|days?|ngay|weeks?|tuan)\b"))
+            if (duration.Groups["number"].Value != "5" || !Regex.IsMatch(duration.Groups["unit"].Value, @"^(?:thang|months?)$")) return true;
+        if (Regex.IsMatch(normalized, @"\b(?:last|past)\s+(?:one|two|three|four|six|seven|eight|nine|ten|twelve)\s+months?\b")) return true;
+        return false;
+    }
+
+    private static List<string> FindExplicitKpis(string question)
+    {
+        var normalized = NormalizeQuestion(question);
+        var result = new List<string>();
+        if (normalized.Contains("doanh thu thuan") || normalized.Contains("net revenue")) result.Add("net_revenue");
+        if (normalized.Contains("doanh thu gop") || normalized.Contains("gross revenue")) result.Add("gross_revenue");
+        if (normalized.Contains("hoan tien") || normalized.Contains("refund")) result.Add("refund_amount");
+        return result;
+    }
+
+    private static List<string> FindExplicitScopes(string question)
+    {
+        var normalized = NormalizeQuestion(question);
+        var result = new List<string>();
+        if (normalized.Contains("arena hien tai") || normalized.Contains("arena cua toi") || normalized.Contains("current arena") || normalized.Contains("my arena")) result.Add("Tenant");
+        if (normalized.Contains("toan he thong") || normalized.Contains("tat ca arena") || normalized.Contains("all arenas") || normalized.Contains("global")) result.Add("Global");
+        return result;
+    }
 
     private static string HashQuestion(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(NormalizeQuestion(value))));
 

@@ -116,7 +116,8 @@ public sealed record ArenaRevenuePoint(
     decimal GrossRevenue,
     decimal Refunds,
     decimal NetRevenue,
-    int PayingMembers);
+    int PayingMembers,
+    int? TransactionCount = null);
 
 public sealed record AnalyticsCopilotRevenueDashboard(
     string Scope,

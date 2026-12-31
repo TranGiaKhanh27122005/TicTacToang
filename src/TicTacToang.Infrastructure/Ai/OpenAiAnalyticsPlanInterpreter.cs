@@ -10,6 +10,7 @@ namespace TicTacToang.Infrastructure.Ai;
 
 public sealed class OpenAiAnalyticsPlanInterpreter(HttpClient httpClient, IConfiguration configuration, ILogger<OpenAiAnalyticsPlanInterpreter> logger) : IAnalyticsPlanInterpreter
 {
+    public string ProviderName => "OpenAI structured plan";
     private readonly string? _apiKey = configuration["OpenAI:ApiKey"];
     private readonly string _model = configuration["OpenAI:Model"] ?? "gpt-4o-mini";
 
@@ -28,7 +29,7 @@ public sealed class OpenAiAnalyticsPlanInterpreter(HttpClient httpClient, IConfi
                 kpiId = new { type = "string", @enum = prompt.AllowedKpis.Append("").ToArray() },
                 scope = new { type = "string", @enum = new[] { "", "Tenant", "Global" } },
                 timeRange = new { type = "string", @enum = new[] { "last_5_months" } },
-                groupBy = new { type = "string", @enum = new[] { "month", "tenant", "month_and_tenant" } },
+                groupBy = new { type = "string", @enum = new[] { "month", "month_and_tenant" } },
                 chart = new { type = "string", @enum = new[] { "line", "bar", "table" } },
                 needsClarification = new { type = "boolean" },
                 clarificationQuestion = new { type = "string" }

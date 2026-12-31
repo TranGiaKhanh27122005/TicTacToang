@@ -65,5 +65,5 @@ public sealed class AnalyticsCopilotQuestionGuard(IApplicationStore store)
 
     public static string Normalize(string value) => Regex.Replace(value.Trim().ToLowerInvariant().Normalize(NormalizationForm.FormD)
         .Where(character => CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark)
-        .Aggregate(new StringBuilder(), (builder, character) => builder.Append(character)).ToString(), "\\s+", " ");
+        .Aggregate(new StringBuilder(), (builder, character) => builder.Append(character)).ToString().Replace('đ', 'd'), "\\s+", " ");
 }

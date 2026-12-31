@@ -24,6 +24,17 @@ window.analyticsCharts = (() => {
     function renderRevenue(canvasId, points, kind) {
         const months = [...new Set(points.map(point => point.month))].sort();
         const arenas = [...new Set(points.map(point => point.tenantName))].sort();
+        if (kind === "doughnut") {
+            const totals = arenas.map(arena => points.filter(point => point.tenantName === arena)
+                .reduce((sum, point) => sum + point.grossRevenue, 0));
+            replace(canvasId, {
+                type: "doughnut",
+                data: { labels: arenas, datasets: [{ data: totals, backgroundColor: arenas.map((_, index) => palette[index % palette.length]) }] },
+                options: { responsive: true, maintainAspectRatio: false, plugins: { ...baseOptions.plugins,
+                    title: { display: true, text: "Gross payments by arena (before refunds)", color: "#eef3ff" } } }
+            });
+            return;
+        }
         const datasets = arenas.map((arena, index) => ({
             label: arena,
             data: months.map(month => points.find(point => point.month === month && point.tenantName === arena)?.netRevenue ?? 0),

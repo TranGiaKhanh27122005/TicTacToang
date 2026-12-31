@@ -23,8 +23,9 @@ public sealed class OllamaAnalyticsPlanReviewer(HttpClient httpClient, IConfigur
         {
             model = _model,
             stream = false,
-            format = "json",
-            options = new { temperature = 0 },
+            think = false,
+            format = new { type = "object", properties = new { approved = new { type = "boolean" }, reason = new { type = "string" } }, required = new[] { "approved", "reason" }, additionalProperties = false },
+            options = new { temperature = 0, num_ctx = 2048, num_predict = 256 },
             messages = new[]
             {
                 new { role = "system", content = instructions },

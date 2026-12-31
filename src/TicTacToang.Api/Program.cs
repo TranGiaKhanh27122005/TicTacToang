@@ -121,12 +121,12 @@ builder.Services.AddHttpClient<OpenAiAnalyticsPlanReviewer>(client => client.Tim
 builder.Services.AddHttpClient<OllamaAnalyticsPlanInterpreter>(client =>
 {
     client.BaseAddress = new Uri(builder.Configuration["Ollama:Endpoint"] ?? "http://localhost:11434");
-    client.Timeout = TimeSpan.FromSeconds(20);
+    client.Timeout = TimeSpan.FromSeconds(Math.Clamp(builder.Configuration.GetValue("Ollama:TimeoutSeconds", 45), 5, 120));
 });
 builder.Services.AddHttpClient<OllamaAnalyticsPlanReviewer>(client =>
 {
     client.BaseAddress = new Uri(builder.Configuration["Ollama:Endpoint"] ?? "http://localhost:11434");
-    client.Timeout = TimeSpan.FromSeconds(20);
+    client.Timeout = TimeSpan.FromSeconds(Math.Clamp(builder.Configuration.GetValue("Ollama:TimeoutSeconds", 45), 5, 120));
 });
 builder.Services.AddSingleton<IAnalyticsPlanInterpreter>(serviceProvider =>
     builder.Configuration.GetValue<bool>("Ollama:Enabled")
