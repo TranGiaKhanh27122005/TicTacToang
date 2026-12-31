@@ -2,11 +2,11 @@
 
 ## 1. Tổng quan đề tài
 
-TicTacToang là ứng dụng web chơi cờ năm quân liên tiếp, kết hợp các chức năng quản lý người chơi, phòng chơi, lịch sử trận, membership và phân tích vận hành. Dự án mở rộng bài toán board game thành một hệ thống có dữ liệu kinh doanh và hỗ trợ người vận hành ra quyết định.
+TicTacToang là ứng dụng web chơi cờ Gomoku được kết hợp các chức năng quản lý người chơi, phòng chơi, lịch sử trận, membership và phân tích vận hành. Dự án mở rộng bài toán board game thành một hệ thống có dữ liệu kinh doanh và hỗ trợ người vận hành ra quyết định.
 
 Mục tiêu tích hợp AI là hỗ trợ phân tích nước đi, giải thích các chỉ số vận hành và chuyển câu hỏi ngôn ngữ tự nhiên thành kế hoạch phân tích có cấu trúc. Hệ thống được thiết kế để **quyền truy cập, phép tính và hành động quan trọng vẫn do mã phía server quyết định**, không giao trực tiếp cho mô hình ngôn ngữ.
 
-> Báo cáo mô tả phiên bản mã nguồn trong `TicTacToang.NET-Staging`. Dữ liệu seed và cấu hình LLM có thể khác nhau giữa local và môi trường triển khai.
+> Báo cáo mô tả mã nguồn tại commit `31cf849` và trạng thái triển khai demo AWS được ghi nhận trong quá trình thực hiện. Dữ liệu seed và cấu hình LLM có thể khác nhau giữa local và môi trường triển khai.
 
 ## 2. Kiến trúc tổng quan
 
@@ -119,7 +119,7 @@ Câu hỏi từ người dùng
 
 Nếu Admin hỏi mà không rõ phạm vi, Copilot có thể hỏi lại phạm vi tenant hay global. Với Analyst/Manager, quyền truy cập được giới hạn theo tenant; Global yêu cầu role được phép theo KPI dictionary.
 
-**Lưu ý thực tế:** `AnalyticsConversationService` hiện gắn nhãn provider `OpenAI structured plan` cho mọi plan được interpreter trả về, kể cả khi đang dùng Ollama; nhãn này chưa đủ tin cậy để chứng minh provider thực tế. Audit ghi tốt nhất có thể: lỗi ghi bị bắt và không chặn câu trả lời, vì vậy không bảo đảm mọi request đều có audit. Plan và nội dung giải thích có thể chứa văn bản do LLM tạo; cần cân nhắc lọc và thời hạn lưu trước production.
+**Lưu ý thực tế:** Mã nguồn đã cập nhật nhãn provider theo interpreter; cần kiểm tra nhãn của từng kết quả thực tế, vì hệ thống có thể dùng phương án dự phòng. Audit ghi tốt nhất có thể: lỗi ghi bị bắt và không chặn câu trả lời, vì vậy không bảo đảm mọi request đều có audit. Plan và nội dung giải thích có thể chứa văn bản do LLM tạo; cần cân nhắc lọc và thời hạn lưu trước production.
 
 **Mã liên quan:** `AnalyticsConversationService.cs`, `AnalyticsCopilotQuestionGuard.cs`, `KpiDictionaryService.cs`, `AnalyticsCopilotService.cs`.
 
@@ -141,7 +141,7 @@ Reviewer là một bước kiểm tra bổ sung, không phải nhiều AI tranh 
 
 | Chức năng | Hiện thực đang có | Khi không khả dụng |
 |---|---|---|
-| Copilot planner và reviewer | Ollama với `qwen3:4b` theo cấu hình development hoặc OpenAI với model được cấu hình, mặc định `gpt-4o-mini`. | Planner dùng deterministic parser; reviewer bỏ qua và tiếp tục server validation. |
+| Copilot planner và reviewer | Ollama `qwen3:1.7b` được cấu hình cho bản demo AWS; mã nguồn cũng hỗ trợ OpenAI theo cấu hình. | Planner dùng deterministic parser; reviewer bỏ qua và tiếp tục server validation. |
 | Giải thích nước đi | OpenAI narrator tùy cấu hình. | Giải thích heuristic định sẵn. |
 | Giải thích revenue/fair-play | OpenAI narrator tùy cấu hình. | Giải thích rule-based định sẵn. |
 | Bot cờ | Minimax/heuristic C#, không gọi LLM. | Không phụ thuộc provider LLM. |
@@ -189,18 +189,25 @@ Audit Copilot không lưu nguyên văn câu hỏi dưới dạng trường quest
 
 Giá trị nổi bật là **sự kết hợp** các yếu tố trên thành một luồng nghiệp vụ thống nhất. Không nên nói dự án độc quyền các ý tưởng như multi-tenant, bot Minimax hay anti-cheat.
 
-## 7. Điểm cần hoàn thiện trước production hoặc đánh giá nghiêm ngặt
-
-1. Xây dựng bộ câu hỏi đánh giá có ground truth, role/tenant, expected KPI/scope và trường hợp tấn công; so sánh planner có/không reviewer về độ chính xác, latency và chi phí.
-2. Bổ sung quan sát thực tế: provider/model chính xác, số token nếu provider trả về, lỗi gọi model, cache hit và thời gian; tránh suy diễn từ nhãn provider hiện tại.
-3. Bảo đảm audit đáng tin cậy hơn: log lỗi ghi, chính sách retention và quyền xem; cân nhắc cơ chế ghi bền vững, không khẳng định audit là bất biến hoặc đầy đủ.
-4. Kiểm thử tenant isolation và security end-to-end, kể cả cache, prompt injection, đầu ra LLM không hợp lệ và trường hợp reviewer không khả dụng.
-5. Thay dữ liệu demo bằng dữ liệu thật được thu thập hợp lệ; đánh giá sai số dự báo và hiệu chuẩn fair-play bằng dữ liệu có nhãn trước khi dùng vận hành.
-6. Xác minh schema migration, backup, quyền DB tối thiểu, vận hành PostgreSQL, quản lý secrets và triển khai; không xem demo local là bằng chứng production-ready.
-7. Tách bạch và hoàn thiện các kịch bản payment sandbox/webhook với idempotency, đối soát và bảo mật trước khi nhận tiền thật.
-
-## 8. Kết luận
+## 7. Kết luận
 
 TicTacToang sử dụng nhiều phương pháp bổ trợ nhau: Minimax và heuristic cho trò chơi, phép tính xác định cho phân tích nghiệp vụ, rule-based detection cho fair-play và LLM có kiểm soát cho lập kế hoạch/diễn giải. Thiết kế ưu tiên việc server giữ quyền quyết định, còn người vận hành giữ quyết định cuối đối với cờ nghi ngờ.
 
 Điểm mạnh khi bảo vệ là giải thích rõ **AI làm gì, không làm gì, dữ liệu đến từ đâu và giới hạn ở đâu**. Việc có code và giao diện chưa đồng nghĩa chất lượng dự báo, độ an toàn hay hiệu quả reviewer đã được chứng minh bằng thực nghiệm.
+
+## 8. Triển khai demo và kiểm thử
+
+### 8.1. Kiến trúc triển khai AWS
+
+Bản demo sử dụng EC2 chạy ứng dụng .NET trong Docker, Caddy làm reverse proxy HTTPS, PostgreSQL trên Amazon RDS và Ollama trong container riêng. Web kết nối Ollama qua mạng Docker nội bộ; việc này chỉ áp dụng cho planner/reviewer của Analytics Copilot, không đồng nghĩa các narrator OpenAI khác đã chuyển sang Ollama. Ollama tự lưu trữ model nên không tính phí token API, nhưng EC2, RDS, lưu trữ và truyền dữ liệu vẫn có thể phát sinh phí.
+
+Mã được đẩy lên nhánh `main`; GitHub Actions kiểm tra và phát hành image lên GHCR. Timer trên EC2 định kỳ kiểm tra image, triển khai bản mới và giữ container cũ để có thể rollback. Health check khi triển khai kiểm tra web phản hồi, không tự chứng minh tính đúng của số liệu hay quyền truy cập.
+
+### 8.2. Kết quả ghi nhận
+
+- GitHub Actions đã hoàn tất bước validate cho commit `31cf849`; nhật ký EC2 cho thấy image mới được tải và báo `Deployment healthy`, container cũ được giữ lại.
+- Container web được kiểm tra có kết nối mạng `tictactoang-llm` và cấu hình `Ollama__Enabled=true`, model `qwen3:1.7b`. Người dùng xác nhận giao diện đã trả lời; chưa có bằng chứng provider của chính câu trả lời đó, nên chưa khẳng định nó chắc chắn do Ollama xử lý thay vì fallback.
+- Bộ smoke test với dữ liệu tổng hợp ghi nhận 4/4 và bộ mở rộng 6/6, bao gồm doanh thu thuần, doanh thu gộp, hoàn tiền và các guard được kiểm tra. Đây là tập thử nhỏ, không đại diện cho accuracy trên mọi câu hỏi hoặc dữ liệu thật.
+- Kiểm thử local trước triển khai ghi nhận kết quả doanh thu đối chiếu với dữ liệu tổng hợp, kiểm tra từ chối yêu cầu sửa dữ liệu và tenant khác, cùng cache. Các kết quả này không thay thế kiểm thử đầy đủ trên AWS.
+- Dữ liệu đã chuyển từ SQLite sang RDS được xác nhận theo số dòng tại thời điểm import, gồm 5.013 người chơi và 10.310 giao dịch membership; các giao dịch demo không mặc nhiên là doanh thu thực.
+
